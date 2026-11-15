@@ -1,83 +1,79 @@
-# Technical Tools & Architecture Spike Report (To-Do #2)
+# Smart Class — Technical Tools & Feasibility Report
 
-**Project:** SmartClass — Web-Based Teaching Tool  
-**Deliverable:** Ex2 To-Do #2 ("Perform a technical-related tools report — make sure to test in real life with any suggested tool")  
-**Status:** Verified with Hands-On Empirical Spikes  
-
----
-
-## 1. Executive Summary
-Per Lecture 03a (*"Key technology choices backed by spikes or prototypes"*) and Ex2 To-Do #2, every core technology candidate for **SmartClass** was evaluated against alternatives and **tested in real life** before finalizing the architecture. All development, testing, and production deployments execute exclusively inside **Docker containers** (`python:3.12-slim`), ensuring 100% parity between local testing and **Google Cloud Platform (GCP Cloud Run)** with zero host OS or virtual environment drift.
-
-Our primary selection criteria follow **KISS (Keep It Simple, Stupid)** and **Lecture 04a's 8 Principles for Efficient, Robust Web Apps**:
-1. Zero client installation for students (mobile browser only).
-2. Container-first stateless execution (`Docker` + `Gunicorn`) for local dev and **GCP Cloud Run**.
-3. Sub-millisecond token validation and spreadsheet export.
-4. Strict database-level concurrency protection against duplicate check-ins (`HTTP 409 Conflict`).
+**Project:** Smart Class — Web-Based Classroom Engagement & AI Assessment Tool
+**Course:** Introduction to Software Engineering (OOP/OOD), Ariel University (Lecturer: Prof. Boaz Ben-Moshe)
+**Document Role:** Assignment Ex2 To-Do #3 (*Technical-related tools report — tested in real life*)
 
 ---
 
-## 2. Tool Selection Matrix & Alternatives Considered
+## 1. Execution & Environment Policy
 
-| Layer | Selected Tool | Alternatives Considered | Why Selected & Why Alternatives Were Rejected |
+All backend dependencies, database engines, computer-vision libraries, and tests run strictly inside **Docker containers** (`python:3.12-slim` + `postgres:16` via Docker Compose) for development, benchmarking, and grading portability. Local host virtual environments (`.venv`) and SQLite databases are **explicitly excluded**.
+
+- **Local / Grading Environment:** Docker Compose (`web` service on `python:3.12-slim`, `db` service on `postgres:16`).
+- **Target Cloud Production:** **GCP Cloud Run** (stateless Django container) + **GCP Cloud SQL for PostgreSQL 16** connected via `DATABASE_URL`.
+
+---
+
+## 2. Selected Technology Stack
+
+### 2.1 Core Web, Auth, & Database Stack (Verified in Container Spikes)
+| Layer | Tool / Library | Measured Container Version | Purpose & Engineering Rationale |
 | :--- | :--- | :--- | :--- |
-| **Web Backend Framework** | **Python Django 5.2 LTS** | Django 4.2 (EOL), FastAPI, Node.js (Express), Flask | **Selected:** Current LTS supported until April 2028; built-in ORM with declarative `UniqueConstraint` and atomic `F()` expressions, built-in lecturer authentication/admin, CSRF/XSS security middleware out of the box, and native template engine.<br/>**Rejected:** Django 4.2 reached EOL in April 2026 (security risk per Lecture 04a Slide 18); Flask requires assembling ORM + migrations + auth manually; separate React + FastAPI split adds CORS and dual-build overhead that violates KISS. |
-| **Frontend & Live Updates** | **HTML5 + Bootstrap 5 + Minimal Vanilla JS (`fetch` 2s Polling via Django Templates)** | Tailwind CSS build pipeline, React SPA + WebSockets (Django Channels + Redis) | **Selected:** Pure KISS UI — standard semantic HTML5 paired with Bootstrap 5 provides an instant, responsive mobile-first smartphone layout, crisp cards/progress bars/tables, and zero Node.js build steps; stateless 2-second JSON `fetch` polling works seamlessly on GCP Cloud Run.<br/>**Rejected:** React SPA + WebSockets require a separate Node.js build pipeline, sticky sessions, and a managed Redis broker on GCP (Lecture 04a Slide 16); Tailwind CSS requires either a CLI build watcher or extra runtime script overhead. |
-| **Dynamic QR & PIN Security** | **Stateless HMAC-SHA256 Time-Bucketed Token (15s)** + **SVG QR (`qrcode`)** | Database-stored random UUIDs per 15s; Static QR Code | **Selected:** Stateless calculation (`bucket = int(time.time() // 15)`) requires **zero database writes** every 15 seconds and supports a deterministic 1-bucket grace window (`t` and `t-1`) so students scanning at second `14.8` are never falsely rejected.<br/>**Rejected:** Static QR codes can be forwarded via WhatsApp to absent students; DB-stored rotating tokens create unnecessary write load every 15s. |
-| **Spreadsheet Export** | **Python `csv` (UTF-8-BOM) + `openpyxl` (`.xlsx`)** | Pandas, Google Sheets OAuth API | **Selected:** Native `csv` with UTF-8 Byte Order Mark (`\ufeff`) opens Hebrew and English names cleanly in Microsoft Excel offline in `<1 ms`; `openpyxl` produces formatted `.xlsx` sheets with zero external cloud credentials.<br/>**Rejected:** Pandas adds `>100 MB` to the Docker container image; Google Sheets API requires complex OAuth2 service account setup. |
-| **Database Engine** | **PostgreSQL 16 (`postgres:16` in Docker Compose + GCP Cloud SQL)** | SQLite, MongoDB, In-Memory Dict | **Selected:** Full ACID relational guarantees (`UNIQUE(session_id, student_id)`), row-level locking, connection pooling, and **100% local-to-cloud parity** between Docker Compose (`postgres:16`) and **GCP Cloud SQL** (Lecture 04a Slide 11: *"Relational by default"*).<br/>**Rejected:** SQLite inside a Cloud Run container resets whenever containers scale down or restart; MongoDB lacks strict relational constraints; in-memory state loses data on restarts. |
-| **Cloud Hosting** | **Google Cloud Run (Containers / PaaS)** | AWS EC2 (IaaS), Heroku | **Selected:** Automatically provides a public `https://` URL (required for smartphone camera QR scanning over 4G/5G in class), scales to zero when idle, and deploys from a single `Dockerfile` (Lecture 04a Slide 4). |
-| **AI / LLM Engine (Phase 2)** | **Google Gemini API (`gemini-2.5-flash`) + Deterministic Fallback** | OpenAI API only, Local Ollama | **Selected:** Native multimodal/long-context window handles full lecture transcripts and multi-student homework comparisons rapidly and cheaply on GCP; deterministic fallback guarantees the live class demo succeeds even offline. |
+| **Web Framework** | **Django LTS** | `Django 5.2.19` | Full-stack MVC (`MVT`) framework supporting multi-teacher authentication (`django.contrib.auth`), ORM `F()` atomic counters, `UniqueConstraint` race guards, CSRF protection, signed cookies, and server-side templates. |
+| **Database Engine** | **PostgreSQL** | `postgres:16.15` (`psycopg 3.3.8`) | Production-grade ACID relational storage supporting concurrent classroom bursts (100+ simultaneous check-ins/votes/comments) without SQLite write locks. |
+| **WSGI & Static Files** | **Gunicorn + WhiteNoise** | `gunicorn 27.0.0`, `whitenoise 6.12.0` | Multi-worker container WSGI server and compressed static asset delivery without requiring a separate Nginx sidecar on Cloud Run. |
+| **Frontend UI** | **HTML5 + Bootstrap 5 + Vanilla JS (`fetch`)** | CDN / bundled static | Responsive mobile-first student view & high-contrast projector UI; supports UTF-8 Hebrew/English bilingual content and 2-second JSON polling without npm/SPA build overhead (KISS). |
+| **QR Generation** | **`qrcode` (Python)** | `qrcode 8.2` | Server-side SVG QR rendering (`<svg>`) rotated every 15 seconds with zero temporary image files on disk. |
+| **Spreadsheet I/O** | **Python `csv` + `openpyxl`** | stdlib + `openpyxl 3.1.5` | Ingests `.csv` / `.xlsx` teacher course rosters (`Student ID`, `Full Name`) and generates UTF-8-BOM CSVs and formatted `.xlsx` sheets (per-lecture and full-course matrix). |
+
+### 2.2 Newly Selected Tools for CV, AI & GitHub Inspection (Pending Pre-Implementation Container Spikes)
+| Layer | Tool / Library | Target Role | Privacy / Failure / Design Notes |
+| :--- | :--- | :--- | :--- |
+| **Lecture-Hall Headcount (CV)** | **`opencv-python-headless` + `onnxruntime` (`YOLOv8n` / `YOLO11n` ONNX)** | Part 1 Photo Headcount | Local CPU `person` class detection on a single uploaded classroom photo. Avoids heavyweight PyTorch (~2 GB image bloat) and keeps student faces off external cloud APIs. **Uploaded photo bytes are processed in memory and discarded immediately after counting; only the integer count is saved.** *(Status: Pending Container Spike Verification against sample classroom photo.)* |
+| **AI Media & Grading Engine** | **Google Gemini API (`google-genai`, `gemini-2.5-flash`)** | Part 5 Lecture Summary & Part 6 Homework Peer Review | **Exclusive AI provider — zero local/deterministic mock fallback.** Part 5 processes `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` audio/video uploads into structured 4-section draft summaries. Part 6 runs batch comparative evaluation across all submissions, outputting a `0–100` numeric score, focused qualitative feedback, and anonymized peer context. Requires `GEMINI_API_KEY`; transient errors surface retryable Problem Details rather than fake summaries. *(Status: Pending Container Spike Verification.)* |
+| **GitHub Repo Inspection** | **GitHub REST API / Shallow Fetch (`httpx` + zipball/blob or `git clone --depth 1`)** | Part 6 GitHub Submission Input | Reads student-submitted public GitHub repository URLs safely (file-count/size/extension allowlists, binary skipping, request timeout caps) before batch analysis. *(Status: Pending Container Spike Verification.)* |
 
 ---
 
-## 3. Real-Life Empirical Spike Results (Executed Inside Docker Containers)
+## 3. Real-Life Docker Container Verification Spikes
 
-To validate every suggested tool before writing production code (Ex2 To-Do #2 & Lecture 03a Slide 6), we executed two real-life empirical spikes **exclusively inside Docker containers** (`python:3.12-slim` and `postgres:16`).
+### 3.1 Executed Benchmark Results (Verified)
+The following real-life benchmarks were executed inside isolated `python:3.12-slim` and `postgres:16.15` Docker containers connected over a Docker bridge network:
 
-### Spike 1: Containerized App Stack, HMAC Tokens, SVG QR & Spreadsheets (`python:3.12-slim`)
-* **Test Environment:** Official `python:3.12-slim` Docker image running `Django 5.2.19`, `psycopg 3.3.8`, `qrcode 8.2`, `openpyxl 3.1.5`, `gunicorn 27.0.0`, and `whitenoise 6.12.0`.
-* **Measured Results:**
-  ```text
-  === SMARTCLASS CONTAINERIZED TOOLKIT SPIKE (python:3.12-slim) ===
-  Django version     : 5.2.19
-  psycopg version    : 3.3.8
-  qrcode version     : 8.2
-  openpyxl version   : 3.1.5
-  gunicorn version   : 27.0.0
-  whitenoise version : 6.12.0
-  [1] HMAC 15s Token + 4-Digit PIN (10000 ops): 13.07 ms (1.31 us/op)
-      Sample Token: fd7882dc3180 | Sample 4-Digit PIN: 6195
-  [2] qrcode SVG generation (100 QRs): 339.63 ms (3.40 ms/QR)
-      Sample SVG size: 9018 bytes | Valid SVG: True
-  [3] CSV Export (200 students, UTF-8-BOM): 14549 bytes in 0.20 ms
-  [4] openpyxl .xlsx Export (200 students, bilingual): 9776 bytes in 6.78 ms
-  ```
-* **Engineering Conclusions:**
-  * **Zero-DB QR/PIN Rotation:** Generating 10,000 rotating tokens & 4-digit PINs takes `13.07 ms` (`1.31 µs/op`), eliminating background cron jobs.
-  * **Real-Time SVG QR Rendering:** Generating an inline `<svg>` QR code with the embedded URL token takes only **`3.40 ms`** (`9,018 bytes`).
-  * **Instant Bilingual Spreadsheet Export:** Generating a 200-student English/Hebrew (`סטודנט`) attendance sheet takes **`0.20 ms`** for UTF-8-BOM CSV and **`6.78 ms`** for a full `.xlsx` Excel workbook in memory (100% stateless).
+1. **In-Container Core Application Spike (`python:3.12-slim`):**
+   - Installed environment: `Django 5.2.19`, `psycopg 3.3.8`, `qrcode 8.2`, `openpyxl 3.1.5`, `gunicorn 27.0.0`, `whitenoise 6.12.0`.
+   - **`[1] HMAC 15s Token + 4-Digit PIN (10000 ops): 13.07 ms (1.31 us/op)`**
+     - Sample Token: `fd7882dc3180` | Sample 4-Digit PIN: `6195`
+     - Verdict: Negligible CPU overhead for rolling 15-second classroom tokens (`+1` bucket / `30s` total grace window).
+   - **`[2] qrcode SVG generation (100 QRs): 339.63 ms (3.40 ms/QR)`**
+     - Sample SVG size: `9018 bytes` | Valid SVG: `True`
+     - Verdict: At 3.40 ms per SVG, regenerating QRs every 15 seconds on projector polling imposes sub-millisecond amortized load.
+   - **`[3] CSV Export (200 students, UTF-8-BOM): 14549 bytes in 0.20 ms`**
+     - Verdict: UTF-8 BOM (`\ufeff`) preserves Hebrew and Latin student names cleanly in Microsoft Excel and Google Sheets.
+   - **`[4] openpyxl .xlsx Export (200 students, bilingual): 9776 bytes in 6.78 ms`**
+     - Verdict: Native workbook generation (headers, status tags, and summary blocks) completes well under synchronous HTTP request budgets.
 
-### Spike 2: PostgreSQL 16 Container Concurrency & Race-Condition Stress Test (`postgres:16`)
-* **Test Environment:** Ephemeral `postgres:16` (`PostgreSQL 16.15`) container networked over Docker bridge to a `python:3.12-slim` client running `psycopg 3.3.8` with a 16-thread `ThreadPoolExecutor`.
-* **Test Scenario:** Fire **70 simultaneous check-in requests** in parallel:
-  * **50 unique students** scanning the QR code at the exact same millisecond.
-  * **20 parallel duplicate requests** for the same student (`student_id = 300000001`) racing simultaneously.
-* **Measured Results:**
-  ```text
-  === POSTGRESQL 16 CONCURRENCY SPIKE (PostgreSQL 16.15) ===
-  70 parallel requests (50 unique + 20 duplicate races): 113.39 ms
-  Results -> 201 Created: 50 | 409 Conflict: 20 | Total DB rows: 50
-  ```
-* **Engineering Conclusion:** Enforcing `UNIQUE(session_code, student_id)` at the PostgreSQL 16 database level processed all 70 concurrent requests over a container network in **`113.39 ms`** (`~1.62 ms/request`), committing all 50 unique students while rejecting 100% of the 20 concurrent duplicate race attempts (`UniqueViolation` $\to$ `HTTP 409 Conflict`) with **zero duplicate rows**.
+2. **PostgreSQL 16 Concurrency & Duplicate-Check-In Spike (`postgres:16.15`, 16-thread `ThreadPoolExecutor`):**
+   - Workload: 70 parallel check-in `INSERT` transactions (`50 unique students + 20 simultaneous duplicate race attempts` constrained by `(session_id, student_id)`).
+   - Result: **`70 parallel requests (50 unique + 20 duplicate races): 113.39 ms`**
+   - Integrity Outcome: **`Results -> 201 Created: 50 | 409 Conflict: 20 | Total DB rows: 50`**
+   - Verdict: PostgreSQL `UNIQUE` constraints and atomic transaction handling eliminate double-marking and double-voting under realistic lecture-hall burst loads.
+
+### 3.2 Scheduled Container Spikes (Before Feature Implementation — To-Do #10)
+The three tools added during our finalized feature specification have clear acceptance criteria and will be benchmarked inside `python:3.12-slim` before wiring into production views:
+1. **CV Photo Headcount Spike (`opencv-python-headless` + `onnxruntime` + `YOLOv8n`/`YOLO11n` ONNX):** Measure cold-start model load time, Docker image size delta, CPU inference latency (`target < 5s`), and person-count accuracy on the assignment's lecture-hall reference photo (non-trivial seated classroom behind desks/laptops).
+2. **Gemini API (`gemini-2.5-flash`) Structured Output & Media Spike:** Verify JSON schema adherence, `.mp4`/`.m4a`/`.vtt` summarization turnaround, and multi-submission batch homework prompt sizing with `0–100` scoring.
+3. **GitHub Public Repo Reader Spike:** Verify safe repository tree fetch, size truncation (`target <= 150 KB` source context per repo), and private/404/rate-limit error handling.
 
 ---
 
-## 4. Final Verified Technology Stack Summary
-1. **Container & Runtime:** **Docker** (`python:3.12-slim`) + Docker Compose for all local development, automated testing, and GCP Cloud Run deployment (no host venv/dependencies).
-2. **Database:** **PostgreSQL 16** (`postgres:16` container in Docker Compose locally; **GCP Cloud SQL** in production via `DATABASE_URL`).
-3. **Web Framework:** **Django 5.2 LTS** (supported through April 2028) + **Gunicorn 27.0** WSGI server + **WhiteNoise 6.12** static file serving.
-4. **Frontend:** **HTML5 + Bootstrap 5** + minimal vanilla JS (`fetch` 2s polling) rendered by Django Templates.
-5. **QR Code Engine:** `qrcode 8.2` (SVG generation) + stateless `hmac`/`hashlib` 15-second rotating token & 4-digit PIN generator with a 1-bucket (`30s` total) sliding grace window.
-6. **Spreadsheet Engine:** Python `csv` (UTF-8-BOM) + `openpyxl 3.1.5` (`.xlsx` workbook export).
-7. **AI / LLM Integration (Phase 2):** Google Gemini REST API (`gemini-2.5-flash`) with structured JSON schema output and offline fallback analyzer.
+## 4. Explicitly Rejected Tools & Anti-Goals
+| Tool / Approach | Reason for Rejection |
+| :--- | :--- |
+| **SQLite in Production / Compose** | Fails concurrent classroom bursts (`database is locked`) and differs semantically from Cloud SQL PostgreSQL. |
+| **Local PyTorch + Ultralytics Runtime** | Adds ~2+ GB of heavy ML dependencies inside the container; ONNX Runtime + OpenCV achieves identical YOLO inference with ~10x smaller image footprint. |
+| **Deterministic / Mock AI Fallback** | Explicitly excluded in final specification; Gemini API (`gemini-2.5-flash`) is the single authoritative AI engine for Parts 5 & 6. |
+| **Moodle / Zoom / "מידע אישי" Integrations** | Explicitly forbidden by Ex2 specification; Smart Class operates standalone with manual/file inputs. |
+| **GPS / Geolocation Check-In** | Unreliable indoors across lecture-hall floors/concrete walls; replaced with projector 15s HMAC QR + 4-digit PIN + signed device cookie + photo headcount audit. |
+| **SPA Build Pipelines (React/Vite/Next.js)** | Unnecessary dual-build complexity for a 10-day OOP/OOD KISS web deliverable. |

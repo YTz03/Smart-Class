@@ -1,382 +1,445 @@
-# Engineering Design Document (EDD): Low-Level Class & Sequence Diagrams (To-Do #7)
+# Smart Class — Engineering Design Document (EDD)
 
-**Project:** SmartClass — Web-Based Teaching & AI Learning Tool  
-**Standard:** Lecture 02a EDD Standard (Slides 13–17) & Lecture 04a Concurrency/API Standard  
-**Traces To:** [`docs/srs.md`](./srs.md), [`docs/sdd.md`](./sdd.md)  
+**Project:** Smart Class — Web-Based Classroom Engagement & AI Assessment Tool
+**Course:** Introduction to Software Engineering (OOP/OOD), Ariel University
+**Standard Alignment:** Lecture 02a & Lecture 04a (Low-Level Class, Sequence, State & API Contracts)
+**Document Role:** Assignment Ex2 To-Do #8 (*Low-Level Design — 1-to-1 With Implementation*)
 
 ---
 
-## 1. Low-Level UML Class Diagram (Domain Models & Service Classes)
+## 1. Domain & Service Class Diagram (UML)
 
-In strict compliance with Ex2 Guideline #2 (*"You should only design what can be implemented"*) and To-Do #7 & #8, every class, attribute, method, and association below maps **1-to-1** to the Python classes in `classroom/models.py` and `classroom/services.py` and is directly verified by the test suite in [`docs/stp-std.md`](./stp-std.md).
+Every class, field, constraint, and service method below maps **1-to-1** to `classroom/models.py` and `classroom/services/` (Ex2 Principle: *"Only design what can be implemented"*).
 
 ```mermaid
 classDiagram
-    %% Domain Entity Models (classroom/models.py)
+    class LecturerUser {
+        +int id
+        +str username
+        +str email
+        +str password_hash
+    }
+
     class Course {
         +int id
-        +String code
-        +String name
-        +String lecturer_name
-        +DateTime created_at
-        +__str__() String
+        +str code
+        +str title
+        +str semester
+        +roster_count() int
+        +completed_sessions() QuerySet
+    }
+
+    class CourseRosterEntry {
+        +int id
+        +str student_id
+        +str full_name
+        +str email
+        +str added_via
     }
 
     class LectureSession {
         +int id
-        +int course_id
-        +String title
-        +String session_code
-        +String secret_seed
-        +bool is_active
-        +String video_transcript
-        +JSON video_summary
-        +DateTime created_at
-        +close_session() void
-        +reopen_session() void
+        +str session_code
+        +str title
+        +date session_date
+        +str hmac_secret
+        +str status
+        +int late_cutoff_minutes
+        +int photo_headcount
+        +int photo_headcount_adjusted
+        +json video_summary_draft
+        +json video_summary_published
+        +str summary_status
+        +effective_headcount() int
+        +qr_vs_photo_gap() int
     }
 
     class AttendanceRecord {
         +int id
-        +int session_id
-        +String student_id
-        +String student_name
-        +String verification_method
-        +String device_lock_hash
-        +DateTime checked_in_at
-        %% DB Constraint: UniqueConstraint(session, student_id)
+        +str student_id
+        +str student_name
+        +str status
+        +str approval_status
+        +bool not_on_roster
+        +str check_in_method
+        +str device_cookie_hash
+        +datetime checked_in_at
     }
 
     class Comment {
         +int id
-        +int session_id
-        +String student_id
-        +String student_name
-        +String content
-        +bool is_live
-        +int upvotes
+        +str student_id
+        +str student_name
+        +str category
+        +str body
+        +bool is_anonymous_to_peers
         +bool is_pinned
         +bool is_resolved
-        +DateTime created_at
+        +bool is_hidden
+        +int upvotes
+        +visible_author(for_lecturer) str
+    }
+
+    class CommentReply {
+        +int id
+        +str author_role
+        +str author_id
+        +str author_name
+        +bool is_anonymous_to_peers
+        +str body
+        +datetime created_at
     }
 
     class Poll {
         +int id
-        +int session_id
-        +String question
+        +str question
+        +str preset_type
         +bool is_active
-        +DateTime created_at
-        +total_votes() int
+        +datetime created_at
+        +datetime closed_at
     }
 
     class PollOption {
         +int id
-        +int poll_id
-        +String text
+        +str label
         +int vote_count
-        +percentage(total: int) float
     }
 
     class PollVote {
         +int id
-        +int poll_id
-        +int option_id
-        +String student_id
-        +DateTime voted_at
-        %% DB Constraint: UniqueConstraint(poll, student_id)
+        +str student_id
+        +datetime voted_at
     }
 
     class HomeworkAssignment {
         +int id
-        +int course_id
-        +String title
-        +String description
-        +JSON cohort_comparison_summary
-        +DateTime created_at
+        +str title
+        +str prompt
+        +datetime due_at
+        +str analysis_status
+        +json cohort_summary
+        +bool results_published
     }
 
     class HomeworkSubmission {
         +int id
-        +int assignment_id
-        +String student_id
-        +String student_name
-        +String content
+        +str student_id
+        +str student_name
+        +str submission_type
+        +str github_url
+        +str code_content
         +int score
-        +JSON ai_review_json
-        +DateTime submitted_at
-        %% DB Constraint: UniqueConstraint(assignment, student_id)
+        +str qualitative_feedback
+        +str anonymized_peer_insight
+        +str fetch_error
     }
 
-    %% Service Classes (classroom/services.py)
+    class RosterService {
+        +import_roster_file(course, uploaded_file) dict
+        +find_by_student_id(course, student_id) CourseRosterEntry
+        +upsert_entry(course, student_id, full_name, email) CourseRosterEntry
+    }
+
     class AttendanceTokenService {
-        +int INTERVAL_SECONDS = 15
-        +get_time_bucket(timestamp: float) int
-        +generate_token_and_pin(session: LectureSession, bucket: int) Tuple~String, String~
-        +get_current_qr_payload(session: LectureSession, base_url: String) Dict
-        +verify_token_or_pin(session: LectureSession, candidate: String, now: float) Tuple~bool, String~
-        +generate_qr_svg(url: String) String
+        +compute_bucket(timestamp) int
+        +generate_token_and_pin(session, bucket) tuple
+        +verify_token_or_pin(session, candidate, timestamp) tuple
+        +build_qr_svg(session, base_url) str
     }
 
     class AttendanceRegistrationService {
-        +register_attendance(session: LectureSession, student_id: String, student_name: String, token_or_pin: String, device_cookie_student_id: String, now: float) AttendanceRecord
+        +register_check_in(session, student_id, student_name, candidate, device_hash) AttendanceRecord
+        +moderate_pending(record, approve, add_to_roster) AttendanceRecord
+        +set_manual_status(session, student_id, student_name, status) AttendanceRecord
+    }
+
+    class PhotoHeadcountService {
+        +count_students_from_bytes(session, image_bytes) int
+        +adjust_headcount(session, adjusted_count) LectureSession
     }
 
     class SpreadsheetExportService {
-        +export_session_csv(session: LectureSession) bytes
-        +export_session_xlsx(session: LectureSession) bytes
+        +export_session_csv(session) bytes
+        +export_session_xlsx(session) bytes
+        +export_course_matrix_csv(course) bytes
+        +export_course_matrix_xlsx(course) bytes
     }
 
     class ClassroomInteractionService {
-        +add_comment(session: LectureSession, student_id: String, student_name: String, content: String) Comment
-        +upvote_comment(comment_id: int) Comment
-        +toggle_comment_moderation(comment_id: int, action: String) Comment
-        +create_poll(session: LectureSession, question: String, options_list: List~String~) Poll
-        +cast_vote(poll: Poll, option_id: int, student_id: String) PollVote
+        +post_comment(session, student_id, student_name, category, body, anon) Comment
+        +post_reply(comment, role, author_id, author_name, body, anon) CommentReply
+        +upvote_comment(comment_id) int
+        +toggle_resolve(comment) Comment
+        +launch_poll(session, preset_type, question, options) Poll
+        +cast_vote(poll, option_id, student_id) dict
     }
 
-    class AIService {
-        +summarize_lecture_video(session: LectureSession, transcript: String) Dict
-        +review_and_compare_homework(assignment: HomeworkAssignment) Dict
+    class GitHubRepoService {
+        +fetch_public_repo_sources(github_url, max_bytes) str
     }
 
-    %% Relationships & Multiplicities
-    Course "1" *-- "0..*" LectureSession : contains
+    class GeminiAIService {
+        +generate_session_summary_draft(session, transcript_text, media_file) dict
+        +publish_session_summary(session, edited_draft) LectureSession
+        +run_batch_homework_review(assignment) HomeworkAssignment
+    }
+
+    LecturerUser "1" *-- "0..*" Course : owns
+    Course "1" *-- "0..*" CourseRosterEntry : enrolls
+    Course "1" *-- "0..*" LectureSession : hosts
     Course "1" *-- "0..*" HomeworkAssignment : assigns
-    LectureSession "1" *-- "0..*" AttendanceRecord : records
+    LectureSession "1" *-- "0..*" AttendanceRecord : tracks
+    CourseRosterEntry "0..1" -- "0..*" AttendanceRecord : matches_by_id
     LectureSession "1" *-- "0..*" Comment : receives
+    Comment "1" *-- "0..*" CommentReply : threads
     LectureSession "1" *-- "0..*" Poll : runs
-    Poll "1" *-- "2..*" PollOption : offers
+    Poll "1" *-- "2..5" PollOption : offers
     Poll "1" *-- "0..*" PollVote : logs
-    PollOption "1" <-- "0..*" PollVote : increments
+    PollOption "1" *-- "0..*" PollVote : receives
     HomeworkAssignment "1" *-- "0..*" HomeworkSubmission : collects
 
-    AttendanceRegistrationService ..> AttendanceTokenService : uses
-    AttendanceRegistrationService ..> AttendanceRecord : creates
-    SpreadsheetExportService ..> AttendanceRecord : reads
+    AttendanceRegistrationService ..> AttendanceTokenService : verifies
+    AttendanceRegistrationService ..> RosterService : matches ID
+    AttendanceRegistrationService ..> AttendanceRecord : persists
+    PhotoHeadcountService ..> LectureSession : updates headcount
+    SpreadsheetExportService ..> AttendanceRecord : aggregates
     ClassroomInteractionService ..> Comment : manages
     ClassroomInteractionService ..> Poll : manages
-    AIService ..> LectureSession : updates summary
-    AIService ..> HomeworkSubmission : evaluates & compares
+    GeminiAIService ..> GitHubRepoService : fetches repos
+    GeminiAIService ..> LectureSession : drafts summary
+    GeminiAIService ..> HomeworkSubmission : scores 0-100
 ```
 
 ---
 
-## 2. Core Algorithms & Concurrency Design
+## 2. Core Algorithms & Concurrency Guards
 
-### 2.1 Stateless 15-Second Rotating QR Token + Corner 4-Digit PIN + Grace Window
+### 2.1 Stateless 15s Rotating QR Token & Corner 4-Digit PIN
 Implemented in `AttendanceTokenService`:
-1. **Time Bucketing:** Given Unix timestamp $T$, the 15-second bucket index is:
+1. **Epoch Time Bucketing:** Given Unix timestamp $T$, bucket index is:
    $$B(T) = \lfloor T / 15 \rfloor$$
-2. **Deterministic HMAC Derivation:**
-   $$D_B = \text{HMAC-SHA256}(\text{key}=\text{session.secret\_seed},\ \text{msg}=\text{session.session\_code} \mathbin{\Vert} \text{":"} \mathbin{\Vert} B)$$
-   * **QR Embedded Token (`12 hex chars`):** $\text{token}_B = D_B[0..11]$
-   * **Corner Fallback PIN (`4 digits`):** $\text{pin}_B = (\text{int}(D_B[12..19], 16) \bmod 10000)\text{ zero-padded to 4 digits}$
-3. **1-Bucket Sliding Grace Window Verification:**
-   When a check-in request arrives at timestamp $T_{\text{now}}$, `verify_token_or_pin` checks candidate $C$ against $B_{\text{curr}} = B(T_{\text{now}})$ **and** $B_{\text{prev}} = B(T_{\text{now}}) - 1$:
-   * If $C \in \{\text{token}_{B_{\text{curr}}}, \text{token}_{B_{\text{prev}}}\} \implies$ Valid (`method = 'QR_SCAN'`).
-   * If $C \in \{\text{pin}_{B_{\text{curr}}}, \text{pin}_{B_{\text{prev}}}\} \implies$ Valid (`method = 'MANUAL_PIN'`).
-   * Otherwise $\implies$ Reject (`HTTP 403 Forbidden: Attendance Token Expired`).
+2. **Deterministic HMAC-SHA256 Derivation:**
+   $$D_B = \text{HMAC-SHA256}(\text{key}=\text{session.hmac\_secret},\ \text{msg}=\text{session.session\_code} \mathbin{\Vert} \text{":"} \mathbin{\Vert} B)$$
+   - **QR URL Token (`12 hex chars`):** $\text{token}_B = D_B[0..11]$ embedded in `/attend/<session_code>/?t=<token>`.
+   - **Corner 4-Digit PIN (`4 digits`):** $\text{pin}_B = (\text{int}(D_B[12..19], 16) \bmod 10000)\text{ zero-padded to 4 digits}$.
+3. **1-Bucket Sliding Grace Window (`30s` total):**
+   `verify_token_or_pin(session, candidate, now)` checks $B_{\text{curr}} = B(\text{now})$ and $B_{\text{prev}} = B_{\text{curr}} - 1$:
+   - Uses `hmac.compare_digest` to prevent timing attacks.
+   - Matches token -> valid (`check_in_method = 'QR_SCAN'`).
+   - Matches PIN -> valid (`check_in_method = 'MANUAL_PIN'`).
+   - Otherwise -> raises `TokenExpiredError` (`HTTP 401 Unauthorized`).
 
-### 2.2 Concurrency & Race-Condition Protection (Lecture 04a Slide 10)
-* **Attendance Check-In (`AttendanceRegistrationService`):**
-  * Relies on the database-enforced `UniqueConstraint(fields=['session', 'student_id'], name='unique_session_student_attendance')` inside `transaction.atomic()`.
-  * If two parallel requests for the same `(session, student_id)` arrive simultaneously, the database commits the first and raises `IntegrityError` on the second, which is translated into an **RFC 9457 `409 Conflict`** response.
-* **Poll Voting (`ClassroomInteractionService.cast_vote`):**
-  * Executes `PollVote.objects.create(poll=poll, option=option, student_id=student_id)` followed by `PollOption.objects.filter(pk=option.pk).update(vote_count=F('vote_count') + 1)` inside a single `transaction.atomic()` block.
-* **Comment Upvoting (`ClassroomInteractionService.upvote_comment`):**
-  * Executes `Comment.objects.filter(pk=comment_id).update(upvotes=F('upvotes') + 1)` at the SQL level (`UPDATE classroom_comment SET upvotes = upvotes + 1 WHERE id = $1`), completely eliminating read-modify-write race conditions.
+### 2.2 PostgreSQL Concurrency & Constraint Protection
+- **Roster Matching & Duplicate Attendance (`AttendanceRegistrationService`):**
+  - Inside `transaction.atomic()`, validates cookie lock, resolves `CourseRosterEntry` by `student_id` (`approval_status='APPROVED'` if present else `'PENDING'`, `not_on_roster=True`), calculates `PRESENT` vs. `LATE` from `late_cutoff_minutes`, and executes `AttendanceRecord.objects.create(...)`.
+  - Protected by `UniqueConstraint(fields=['session', 'student_id'])`; parallel retries raise `IntegrityError` -> **RFC 9457 `409 Conflict`**.
+- **Blind Sequential Poll Voting (`ClassroomInteractionService`):**
+  - Inside `transaction.atomic()`, inserts `PollVote` (`UniqueConstraint(fields=['poll', 'student_id'])`) and increments `PollOption.vote_count = F('vote_count') + 1`.
+  - Pre-vote student payloads omit `vote_count` and percentages until `PollVote` exists for that `student_id` or `poll.is_active == False`.
+- **Atomic Q&A Upvotes:**
+  - Executes `Comment.objects.filter(pk=comment_id).update(upvotes=F('upvotes') + 1)` directly in PostgreSQL (`UPDATE ... SET upvotes = upvotes + 1`).
+
+### 2.3 Local Photo Headcount Algorithm & Zero-Retention Contract
+Implemented in `PhotoHeadcountService.count_students_from_bytes(session, image_bytes)`:
+1. Decodes `image_bytes` into a NumPy BGR array with `cv2.imdecode(..., cv2.IMREAD_COLOR)` (zero temp file saved on disk).
+2. Runs letterbox resize + normalized float32 tensor forward pass on singleton **ONNX Runtime** session (`YOLOv8n` / `YOLO11n` `.onnx`), filters predictions to COCO class `0` (`person`) with NMS IoU/confidence thresholds calibrated during the To-Do #10 container spike.
+3. Saves *only* `session.photo_headcount = detected_count` and `photo_counted_at = now()`, deletes NumPy arrays in function scope, and returns `{detected_count, qr_count, gap}` to the lecturer UI.
 
 ---
 
 ## 3. Low-Level UML Sequence Diagrams
 
-### 3.1 Sequence Diagram 1: Scan-to-Register Automatic Attendance (`UC-01`)
+### 3.1 Sequence Diagram 1: Check-In, Roster Lookup, Pending Queue & Photo Headcount (`UC-02`)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Student as 📱 Student Phone
-    participant View as :CheckInAPIController
+    actor Student as 📱 Student
+    actor Lecturer as 💻 Lecturer
+    participant View as :AttendanceController
     participant RegSvc as :AttendanceRegistrationService
     participant TokSvc as :AttendanceTokenService
+    participant RosterSvc as :RosterService
+    participant PhotoSvc as :PhotoHeadcountService
     participant DB as :PostgreSQL16DB
 
-    Student->>View: POST /api/v1/sessions/{code}/checkin/<br/>{student_id, student_name, token} + Cookie
+    Student->>View: POST /api/v1/sessions/{code}/checkin/<br/>{student_id, student_name, token_or_pin} + Cookie
     activate View
-    View->>RegSvc: register_attendance(session, student_id, name, token, cookie_id)
+    View->>RegSvc: register_check_in(session, id, name, token, device_hash)
     activate RegSvc
-
-    alt Session is closed (session.is_active == False)
-        RegSvc-->>View: Raise SessionClosedError
-        View-->>Student: 409 Conflict (RFC 9457: Session Closed)
-    else Device cookie bound to different student_id
-        RegSvc-->>View: Raise DeviceLockedError
-        View-->>Student: 403 Forbidden (RFC 9457: Device Locked)
-    else Session active & device allowed
-        RegSvc->>TokSvc: verify_token_or_pin(session, token, now)
-        activate TokSvc
-        TokSvc-->>RegSvc: (is_valid, method="QR_SCAN"|"MANUAL_PIN")
-        deactivate TokSvc
-
-        alt Token expired (> 30s old / invalid)
-            RegSvc-->>View: Raise TokenExpiredError
-            View-->>Student: 403 Forbidden (RFC 9457: Token Expired)
-        else Token valid (matches bucket t or t-1)
-            RegSvc->>DB: INSERT INTO classroom_attendancerecord<br/>(UniqueConstraint: session_id, student_id)
-            activate DB
-            alt UniqueConstraint Violation (Already Checked In)
-                DB-->>RegSvc: IntegrityError
-                RegSvc-->>View: Raise DuplicateCheckInError
-                View-->>Student: 409 Conflict (RFC 9457: Already Checked In)
-            else Insert Succeeded
-                DB-->>RegSvc: record (id, checked_in_at)
-                deactivate DB
-                RegSvc-->>View: record
-                View-->>Student: 201 Created + Set Signed Device Cookie
-            end
-        end
+    RegSvc->>TokSvc: verify_token_or_pin(session, candidate, now)
+    TokSvc-->>RegSvc: valid (QR_SCAN | MANUAL_PIN) | invalid (401)
+    RegSvc->>RosterSvc: find_by_student_id(session.course, student_id)
+    RosterSvc->>DB: SELECT CourseRosterEntry WHERE course_id=$1 AND student_id=$2
+    DB-->>RosterSvc: entry | None
+    alt On Roster
+        RegSvc->>DB: INSERT AttendanceRecord (APPROVED, not_on_roster=False, PRESENT|LATE)
+    else Not on Roster
+        RegSvc->>DB: INSERT AttendanceRecord (PENDING, not_on_roster=True, PRESENT|LATE)
     end
+    DB-->>RegSvc: record (or IntegrityError -> 409 Conflict)
+    RegSvc-->>View: record
     deactivate RegSvc
+    View-->>Student: 201 Created + Set Signed Device Cookie
+    deactivate View
+
+    Lecturer->>View: POST /api/v1/sessions/{code}/photo-headcount/ (multipart image)
+    activate View
+    View->>PhotoSvc: count_students_from_bytes(session, raw_bytes)
+    activate PhotoSvc
+    PhotoSvc->>PhotoSvc: OpenCV decode + ONNX YOLO CPU inference -> count<br/>(Immediately discard raw image buffers)
+    PhotoSvc->>DB: UPDATE LectureSession SET photo_headcount=count, photo_counted_at=now()
+    DB-->>PhotoSvc: updated session
+    PhotoSvc-->>View: {detected_count, qr_count, gap}
+    deactivate PhotoSvc
+    View-->>Lecturer: 200 OK (Headcount & QR vs Photo Gap)
     deactivate View
 ```
 
 ---
 
-### 3.2 Sequence Diagram 2: Online/Offline Spreadsheet Export (`UC-02`)
+### 3.2 Sequence Diagram 2: Dual-Scope Spreadsheet Export (`UC-03`)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Lecturer as 💻 Lecturer Browser
+    actor Lecturer as 💻 Lecturer
     participant View as :ExportController
     participant ExpSvc as :SpreadsheetExportService
     participant DB as :PostgreSQL16DB
 
-    Lecturer->>View: GET /api/v1/sessions/{code}/export/{format}/ (format = csv | xlsx)
+    Lecturer->>View: GET /api/v1/courses/{id}/export-matrix/xlsx/<br/>(or /api/v1/sessions/{code}/export/xlsx/)
     activate View
-    View->>ExpSvc: export_session_csv(session) / export_session_xlsx(session)
+    View->>ExpSvc: export_course_matrix_xlsx(course) / export_session_xlsx(session)
     activate ExpSvc
-    ExpSvc->>DB: SELECT * FROM classroom_attendancerecord<br/>WHERE session_id = $1 ORDER BY checked_in_at ASC
-    activate DB
-    DB-->>ExpSvc: List[AttendanceRecord]
-    deactivate DB
-    ExpSvc->>ExpSvc: Format rows in memory (UTF-8-BOM CSV or OpenPyXL Workbook)
-    ExpSvc-->>View: file_bytes
+    ExpSvc->>DB: SELECT CourseRosterEntry & AttendanceRecord WHERE approval_status != 'REJECTED'
+    DB-->>ExpSvc: enrolled[], records[]
+    ExpSvc->>ExpSvc: Build sheet in RAM (io.BytesIO):<br/>1. Flag PENDING (Not on Roster) visibly<br/>2. Exclude REJECTED rows<br/>3. Append Session Summary + Photo Headcount + QR Gap
+    ExpSvc-->>View: bytes
     deactivate ExpSvc
-    View-->>Lecturer: 200 OK (Content-Disposition: attachment; filename="attendance_{code}.csv|.xlsx")
+    View-->>Lecturer: 200 OK (Content-Disposition: attachment)
     deactivate View
 ```
 
 ---
 
-### 3.3 Sequence Diagram 3: Instant Classroom Poll Launch & Atomic Voting (`UC-04`)
+### 3.3 Sequence Diagram 3: Blind Sequential Polling & Tagged Q&A (`UC-04` & `UC-05`)
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Lecturer as 💻 Lecturer
     actor Student as 📱 Student
-    participant API as :PollAPIController
+    participant API as :InteractionAPIController
     participant IntSvc as :ClassroomInteractionService
     participant DB as :PostgreSQL16DB
 
-    Lecturer->>API: POST /api/v1/sessions/{code}/polls/<br/>{question, options: ["A", "B", "C"]}
-    activate API
-    API->>IntSvc: create_poll(session, question, options)
-    IntSvc->>DB: UPDATE Poll SET is_active=False WHERE session_id=$1;<br/>INSERT Poll & PollOptions
-    DB-->>IntSvc: poll
-    IntSvc-->>API: poll
-    API-->>Lecturer: 201 Created (Poll Active)
-    deactivate API
+    Lecturer->>API: POST /api/v1/sessions/{code}/polls/<br/>{preset_type: "UNDERSTANDING" | "CUSTOM", question, options}
+    API->>IntSvc: launch_poll(...)
+    IntSvc->>DB: UPDATE Poll SET is_active=False, closed_at=now();<br/>INSERT active Poll + PollOptions
+    API-->>Lecturer: 201 Created
 
-    Student->>API: POST /api/v1/polls/{poll_id}/vote/<br/>{student_id, option_id}
-    activate API
+    Note over Student,API: Student sees options only; distribution bars hidden until vote
+    Student->>API: POST /api/v1/polls/{poll_id}/vote/ {student_id, option_id}
     API->>IntSvc: cast_vote(poll, option_id, student_id)
-    activate IntSvc
-    IntSvc->>DB: BEGIN ATOMIC TRANSACTION<br/>1. INSERT PollVote (Unique: poll_id, student_id)<br/>2. UPDATE PollOption SET vote_count = vote_count + 1
-    alt Student already voted in this poll
-        DB-->>IntSvc: IntegrityError
-        IntSvc-->>API: Raise DuplicateVoteError
-        API-->>Student: 409 Conflict (RFC 9457: Already Voted)
-    else Vote recorded
-        DB-->>IntSvc: COMMIT
-        IntSvc-->>API: vote_result + updated tallies
-        API-->>Student: 201 Created (Updated Poll Percentages)
+    IntSvc->>DB: Atomic: INSERT PollVote (Unique: poll_id, student_id) & option.vote_count += 1
+    alt Duplicate vote
+        DB-->>IntSvc: IntegrityError -> 409 Conflict
+        API-->>Student: 409 Conflict (RFC 9457)
+    else First vote committed
+        API-->>Student: 201 Created (Unlocks option counts & %)
     end
-    deactivate IntSvc
-    deactivate API
 ```
 
 ---
 
-### 3.4 Sequence Diagram 4: ML Video Summary & Deep LLM Homework Comparison (`UC-05` & `UC-06`)
+### 3.4 Sequence Diagram 4: Gemini Draft/Publish Summary & Batch `0–100` Homework Review (`UC-06` & `UC-07`)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as 💻 Lecturer / 📱 Student
+    actor Lecturer as 💻 Lecturer
     participant API as :AIController
-    participant AISvc as :AIService
-    participant Gemini as 🤖 Google Gemini API
+    participant GitSvc as :GitHubRepoService
+    participant GeminiSvc as :GeminiAIService
+    participant GeminiAPI as ✨ Google Gemini 2.5 Flash
     participant DB as :PostgreSQL16DB
 
-    User->>API: POST /api/v1/homework/{assignment_id}/analyze/
-    activate API
-    API->>AISvc: review_and_compare_homework(assignment)
-    activate AISvc
-    AISvc->>DB: SELECT all HomeworkSubmissions for assignment_id
-    DB-->>AISvc: submissions[]
-    AISvc->>Gemini: POST generateContent (timeout=8.0s)<br/>Prompt: Evaluate each submission & compare across cohort
-    alt Gemini API responds within 8.0s
-        Gemini-->>AISvc: Structured JSON (individual reviews + cohort matrix)
-    else Network Timeout / No API Key (Graceful Degradation)
-        AISvc->>AISvc: Run deterministic local comparative analyzer
+    Lecturer->>API: POST /api/v1/sessions/{code}/summary/draft/ (transcript or audio/video)
+    API->>GeminiSvc: generate_session_summary_draft(session, ...)
+    GeminiSvc->>GeminiAPI: generate_content (4-Part Structured Prompt)
+    GeminiAPI-->>GeminiSvc: Executive Summary, Key Concepts, Timeline, Action Items
+    GeminiSvc->>GeminiSvc: Delete temporary audio/video upload immediately
+    GeminiSvc->>DB: SAVE video_summary_draft, summary_status='DRAFT'
+    API-->>Lecturer: 200 OK (Editable Draft)
+
+    Lecturer->>API: POST /api/v1/homework/{assignment_id}/analyze/
+    API->>GeminiSvc: run_batch_homework_review(assignment)
+    GeminiSvc->>DB: SELECT HomeworkSubmission[]
+    loop For each GITHUB_URL submission
+        GeminiSvc->>GitSvc: fetch_public_repo_sources(github_url)
+        GitSvc-->>GeminiSvc: Filtered source text (or fetch_error recorded)
     end
-    AISvc->>DB: UPDATE HomeworkSubmissions & HomeworkAssignment
-    DB-->>AISvc: Updated entities
-    AISvc-->>API: Comparative review report JSON
-    deactivate AISvc
-    API-->>User: 200 OK (Individual Reviews + Cohort Matrix)
-    deactivate API
+    GeminiSvc->>GeminiAPI: Batch Comparative Prompt (All cohort submissions + rubric)
+    alt Gemini API Succeeds
+        GeminiAPI-->>GeminiSvc: JSON array [{student_id, score: 0..100, qualitative_feedback, anonymized_peer_insight}] + cohort_summary
+        GeminiSvc->>DB: Atomic UPDATE HomeworkSubmission & HomeworkAssignment
+        API-->>Lecturer: 200 OK (Unmasked Cohort Matrix)
+    else Gemini API Timeout / Failure
+        GeminiSvc-->>API: Raise GeminiUnavailableError (no synthetic fallback)
+        API-->>Lecturer: 503 Service Unavailable (RFC 9457 Retryable Problem Details)
+    end
 ```
 
 ---
 
-## 4. UML State Machine Diagram: Lecture Session & 15s Token Lifecycle (Lecture 02a Slide 16)
+## 4. State Machine Diagrams
+
+### 4.1 Lecture Session, Token Window & Summary Lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ActiveSession : Lecturer creates session
-    
+    [*] --> ActiveSession : Lecturer opens session
+
     state ActiveSession {
-        [*] --> Bucket_T : Every 15s (bucket = floor(t/15))
+        [*] --> Bucket_T : Every 15s (bucket = floor(epoch/15))
         Bucket_T --> GraceWindow_T_Minus_1 : 15s elapsed (New QR projected)
-        GraceWindow_T_Minus_1 --> ExpiredToken : Next 15s elapsed (>30s total)
-        note right of Bucket_T : QR Token & 4-Digit PIN<br/>accepted (201 Created)
-        note right of GraceWindow_T_Minus_1 : Still accepted to prevent<br/>boundary scan failures
-        note right of ExpiredToken : Rejected with 403 Forbidden
+        GraceWindow_T_Minus_1 --> ExpiredToken : 30s elapsed
     }
 
-    ActiveSession --> ClosedSession : Lecturer clicks "Close Session"<br/>[Comments switch from LIVE to OFFLINE]
-    ClosedSession --> ActiveSession : Lecturer clicks "Reopen Session"
-    ClosedSession --> SummarizedSession : Lecturer runs ML Video Summary
-    SummarizedSession --> [*]
+    ActiveSession --> ClosedSession : Lecturer closes session<br/>[Q&A switches LIVE -> OFFLINE]
+    ClosedSession --> ActiveSession : Lecturer reopens session
+
+    state SummaryFlow {
+        [*] --> NONE
+        NONE --> DRAFT : Gemini generates 4-part summary
+        DRAFT --> PUBLISHED : Lecturer reviews & publishes to students
+    }
 ```
 
 ---
 
-## 5. Production REST API Contract (Lecture 02a Slide 17 & Lecture 04a Slide 15)
+## 5. Production REST API Contract (`/api/v1/`)
 
-| Method & Path | Purpose | Request Body / Params | Success Response | Error Responses (RFC 9457 `application/problem+json`) |
-| :--- | :--- | :--- | :--- | :--- |
-| `GET /api/v1/sessions/<code>/live-state/` | Fetch live QR SVG, corner PIN, countdown, attendance roster, active poll, and Q&A feed. | Query: `?student_id=<opt>` | `200 OK` JSON | `404 Not Found` |
-| `POST /api/v1/sessions/<code>/checkin/` | Register student attendance via QR token or 4-digit PIN. | `{"student_id": "318920100", "student_name": "Dana Levi", "token": "1a4b8f3791a7"}` | `201 Created` | `403 Forbidden` (Expired token / Device lock), `409 Conflict` (Already checked in / Session closed), `422 Unprocessable` |
-| `GET /api/v1/sessions/<code>/export/csv/` | Download offline UTF-8-BOM CSV spreadsheet. | None | `200 OK` (`text/csv`) | `404 Not Found` |
-| `GET /api/v1/sessions/<code>/export/xlsx/` | Download offline formatted Excel `.xlsx` spreadsheet. | None | `200 OK` (`application/vnd.openxmlformats...`) | `404 Not Found` |
-| `POST /api/v1/sessions/<code>/comments/` | Submit a live or offline student comment/suggestion. | `{"student_id": "...", "student_name": "...", "content": "..."}` | `201 Created` | `422 Unprocessable Entity` |
-| `POST /api/v1/comments/<id>/upvote/` | Atomically upvote a student comment. | None | `200 OK` (`{"upvotes": 5}`) | `404 Not Found` |
-| `POST /api/v1/sessions/<code>/polls/` | Launch an on-the-spot KISS poll. | `{"question": "...", "options": ["A", "B"]}` | `201 Created` | `422 Unprocessable Entity` |
-| `POST /api/v1/polls/<id>/vote/` | Cast a single student vote on an active poll. | `{"student_id": "...", "option_id": 12}` | `201 Created` | `409 Conflict` (Already voted / Poll closed) |
-| `POST /api/v1/sessions/<code>/video-summary/` | Generate ML summary for class recording/transcript. | `{"transcript": "..."}` | `200 OK` (`{"video_summary": {...}}`) | `422 Unprocessable Entity` |
-| `POST /api/v1/homework/<id>/submit/` | Submit student homework & trigger comparative LLM review. | `{"student_id": "...", "student_name": "...", "content": "..."}` | `201 Created` | `422 Unprocessable Entity` |
-| `POST /api/v1/homework/<id>/analyze/` | Run cohort-wide comparative LLM homework evaluation. | None | `200 OK` (`{"cohort_summary": {...}}`) | `404 Not Found` |
+All error responses strictly use **RFC 9457** `application/problem+json` (`type`, `title`, `status`, `detail`, `error_code`).
+
+| Method & Path | Auth | Purpose | Request Payload / Params | Success Response | Error Responses |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `POST /api/v1/courses/<id>/roster/import/` | Lecturer | Upload `.csv`/`.xlsx` course roster (`Student ID`, `Full Name`) | Multipart `file` | `200 OK` (`{imported, updated}`) | `400` Bad columns, `403` Not owner |
+| `GET /api/v1/sessions/<code>/live-state/` | Public (Token/Session) | Projector QR SVG, 4-digit PIN, countdown, roster counts, active poll, Q&A feed | `?student_id=<opt>` | `200 OK` JSON | `404 Not Found` |
+| `POST /api/v1/sessions/<code>/checkin/` | Student (ID+Name) | Register check-in via 15s QR token or 4-digit PIN | `{student_id, student_name, token}` | `201 Created` (sets device cookie) | `401` Expired token, `409` Device lock / Duplicate / Closed |
+| `POST /api/v1/sessions/<code>/photo-headcount/` | Lecturer | Count people from 1 classroom photo (local OpenCV+YOLO) & discard photo | Multipart `photo` (or JSON `adjusted_count`) | `200 OK` (`{photo_headcount, gap}`) | `422` Unreadable image, `403` Forbidden |
+| `PATCH /api/v1/attendance/<record_id>/moderate/` | Lecturer | Approve/Reject `Pending` student or manually set `PRESENT`/`LATE`/`ABSENT` | `{action, status, add_to_roster}` | `200 OK` JSON | `403` Forbidden, `404` Not found |
+| `GET /api/v1/sessions/<code>/export/<csv\|xlsx>/` | Lecturer | Download single-lecture CSV (UTF-8-BOM) or `.xlsx` sheet + summary block | None | `200 OK` file attachment | `403` Forbidden, `404` Not found |
+| `GET /api/v1/courses/<id>/export-matrix/<csv\|xlsx>/` | Lecturer | Download full-course cumulative matrix + attendance `%` | None | `200 OK` file attachment | `403` Forbidden, `404` Not found |
+| `POST /api/v1/sessions/<code>/comments/` | Student (ID+Name) | Post tagged `QUESTION` or `SUGGESTION` (live or offline, optional peer anonymity) | `{student_id, student_name, category, body, is_anonymous_to_peers}` | `201 Created` | `422` Empty body |
+| `POST /api/v1/comments/<id>/replies/` | Student / Lecturer | Post 1-level reply to a Q&A thread | `{author_id, author_name, body, is_anonymous_to_peers}` | `201 Created` | `404` Not found, `422` Empty |
+| `POST /api/v1/comments/<id>/upvote/` | Public | Atomically increment Q&A upvote counter (`F('upvotes') + 1`) | None | `200 OK` (`{upvotes}`) | `404` Not found |
+| `PATCH /api/v1/comments/<id>/moderate/` | Lecturer | Toggle `is_resolved`, `is_pinned`, or `is_hidden` | `{action}` | `200 OK` JSON | `403` Forbidden |
+| `POST /api/v1/sessions/<code>/polls/` | Lecturer | Launch preset or custom survey poll (closes any prior active poll) | `{preset_type, question, options[]}` | `201 Created` | `403`, `422` Invalid option count |
+| `POST /api/v1/polls/<id>/vote/` | Student (ID+Name) | Cast single vote and unlock live option breakdown | `{student_id, option_id}` | `201 Created` (percentages) | `409` Already voted / Closed |
+| `POST /api/v1/sessions/<code>/summary/draft/` | Lecturer | Generate editable 4-section draft summary via Gemini 2.5 Flash | Text/file (`.vtt/.srt/.txt/.mp4/.m4a/.mp3`) | `200 OK` (`{summary_status: "DRAFT", ...}`) | `422`, `503` Gemini unavailable |
+| `POST /api/v1/sessions/<code>/summary/publish/` | Lecturer | Save lecturer edits and publish summary to students | `{video_summary_draft}` | `200 OK` (`{summary_status: "PUBLISHED"}`) | `403`, `400` No draft |
+| `POST /api/v1/homework/<id>/submit/` | Student (ID+Name) | Submit public GitHub repo URL or code/file upload | `{student_id, student_name, github_url \| code_content}` | `201 Created` | `422` Missing URL/content |
+| `POST /api/v1/homework/<id>/analyze/` | Lecturer | Trigger batch comparative Gemini grading (`0–100`) & peer insights | None | `200 OK` (unmasked cohort matrix) | `403`, `503` Gemini unavailable |
+| `GET /api/v1/homework/<id>/my-review/` | Student | View own `0–100` score, qualitative paragraph & anonymized peer note | `?student_id=<id>` | `200 OK` (strictly isolated) | `404` Not found |

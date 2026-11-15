@@ -1,135 +1,139 @@
-# System Design Document (SDD) & Main Software Components (To-Do #6)
+# Smart Class — Software Design Document (SDD)
 
-**Project:** SmartClass — Web-Based Teaching & AI Learning Tool  
-**Standard:** Lecture 01a C4 Model & Lecture 02a SDD Architecture Standard  
-**Traces To:** [`docs/srs.md`](./srs.md)  
+**Project:** Smart Class — Web-Based Classroom Engagement & AI Assessment Tool
+**Course:** Introduction to Software Engineering (OOP/OOD), Ariel University
+**Architecture Style:** Modular Layered MVT + Domain Service Layer (C4 Model)
+**Document Role:** Assignment Ex2 To-Do #7 (*Main Software Components & Architecture*)
 
 ---
 
-## 1. Architectural Context (C4 Level 1 — System Context Diagram)
+## 1. System Context (C4 Level 1)
 
-At the highest level (C4 Level 1), **SmartClass** sits between two human actors (**Lecturer** and **Student**) and one external service (**Google Gemini LLM API**). Per Ex2 Guidelines, it explicitly avoids coupling to legacy university portals (Moodle, Zoom API, or "מידע אישי").
+Smart Class operates as a self-contained classroom engagement and AI review hub. Lecturers authenticate via standard Django accounts; students interact seamlessly using only their `Student ID` and `Full Name`. External connectivity is restricted strictly to **Google Gemini API** (AI media summary & homework evaluation) and read-only **GitHub Public Repositories** (homework code inspection), with zero LMS/Zoom/"מידע אישי" integrations.
 
 ```mermaid
 flowchart LR
-    Lecturer["💻 Lecturer<br/>(Desktop Browser connected to Classroom Projector)"]
-    Student["📱 Student<br/>(Smartphone Browser via 4G/5G or Wi-Fi)"]
-    SmartClass[["🏛️ SmartClass Web System<br/>(Hosted on GCP Cloud Run)"]]
-    Gemini["🤖 Google Gemini LLM API<br/>(External AI Service)"]
+    Lecturer["👩‍🏫 Lecturer<br/>(Django Auth Login)"]
+    Student["👨‍🎓 Student<br/>(ID + Full Name, Zero Password)"]
 
-    Lecturer -->|"1. Creates sessions, projects 15s QR,<br/>launches polls, exports CSV/XLSX"| SmartClass
-    Student -->|"2. Scans 15s QR to check in,<br/>posts Q&A, votes in polls, submits HW"| SmartClass
-    SmartClass -->|"3. Sends lecture transcripts &<br/>anonymized HW for ML analysis"| Gemini
+    SmartClass["🎓 Smart Class Platform<br/>(Django 5.2 LTS + Local CV ONNX)"]
+
+    Gemini["✨ Google Gemini API<br/>(gemini-2.5-flash)"]
+    GitHub["🐙 GitHub Public Repos<br/>(REST API / Shallow Fetch)"]
+
+    Lecturer -->|"Manages Courses & Rosters,<br/>Runs QR/PIN & Photo Audit,<br/>Exports Sheets, Moderates Q&A/Polls,<br/>Publishes Summaries, Runs Batch Grading"| SmartClass
+    Student -->|"Scans QR / Enters PIN,<br/>Posts Q&A & Replies,<br/>Votes in Survey Polls,<br/>Submits GitHub/File Homework"| SmartClass
+    SmartClass -->|"Transcripts / Audio-Video & Batch Submissions<br/>(Structured 4-Part Summary & 0-100 Reviews)"| Gemini
+    SmartClass -->|"Reads Public Repo Source Tree"| GitHub
 ```
 
 ---
 
-## 2. Container Architecture (C4 Level 2 — Containers & Deployment on GCP)
+## 2. Container Architecture (C4 Level 2 — Docker Compose & GCP Cloud Run)
 
-Following Lecture 04a Slide 2 & Slide 4 (*"Containers / PaaS — Cloud Run"*), the system is architected around a **stateless Django + Gunicorn application container** backed by a relational ACID database.
+Smart Class uses identical containerized runtime semantics locally (`docker compose`) and in cloud production (**GCP Cloud Run** + **GCP Cloud SQL**).
 
 ```mermaid
 flowchart TB
     subgraph ClientDevices["Client Devices"]
-        LBrowser["💻 Lecturer Desktop Browser<br/>(Projector Dashboard + Live Charts)"]
-        SBrowser["📱 Student Mobile Browser<br/>(Camera QR Scan + LocalStorage Identity)"]
+        LBrowser["💻 Lecturer Desktop Browser<br/>(Control Dashboard + Projector View)"]
+        SBrowser["📱 Student Mobile Browser<br/>(QR Check-In + Q&A/Polls + Homework Portal)"]
     end
 
-    subgraph GCP["Google Cloud Platform (me-west1 / europe-west1)"]
-        LB["🔒 GCP HTTPS Load Balancer & TLS Termination"]
-        
-        subgraph CloudRun["GCP Cloud Run Container (Stateless Autoscaled Instance)"]
-            Gunicorn["⚙️ Gunicorn WSGI Server (Worker Processes)"]
-            WhiteNoise["📦 WhiteNoise Static Asset Middleware (Bootstrap 5)"]
-            DjangoApp["🐍 Django 5.2 LTS Application Tier (HTML5 Templates + REST API)"]
-        end
-
-        DB[("🗄️ PostgreSQL 16 Database<br/>(postgres:16 in Docker Compose / GCP Cloud SQL)<br/>ACID + UniqueConstraints")]
+    subgraph Runtime["Docker / GCP Cloud Run Container (python:3.12-slim)"]
+        Gunicorn["⚙️ Gunicorn 27.0 WSGI Server"]
+        WhiteNoise["📦 WhiteNoise 6.12 Static Assets (Bootstrap 5)"]
+        DjangoApp["🐍 Django 5.2 LTS App + Modular OOP Services"]
+        CVEngine["👁️ Local CPU CV Inference<br/>(OpenCV + ONNX Runtime YOLOv8n/YOLO11n)<br/>In-Memory Only — Photos Immediately Purged"]
     end
 
-    ExtLLM["☁️ Google Gemini API<br/>(HTTPS REST)"]
+    DB[("🗄️ PostgreSQL 16 Database<br/>(postgres:16 in Compose / GCP Cloud SQL)<br/>ACID + UniqueConstraints + F() Counters")]
 
-    LBrowser <-->|"HTTPS (HTML + 2s JSON Polling)"| LB
-    SBrowser <-->|"HTTPS (QR URL Scan + JSON REST)"| LB
-    LB --> Gunicorn
-    Gunicorn --> WhiteNoise
-    Gunicorn --> DjangoApp
-    DjangoApp <-->|"Parameterized SQL + Atomic F()"| DB
-    DjangoApp <-->|"Bounded Timeout HTTPS Call"| ExtLLM
+    ExtGemini["✨ Google Gemini API (HTTPS)"]
+    ExtGitHub["🐙 GitHub REST / Public Git (HTTPS)"]
+
+    LBrowser <-->|"HTTPS (HTML Templates + 2s JSON Polling)"| Gunicorn
+    SBrowser <-->|"HTTPS (QR URL / PIN + REST JSON)"| Gunicorn
+    Gunicorn --> WhiteNoise --> DjangoApp
+    DjangoApp <-->|"In-Process Numpy Array"| CVEngine
+    DjangoApp <-->|"Parameterized SQL via psycopg 3"| DB
+    DjangoApp <-->|"google-genai SDK (Bounded Timeouts)"| ExtGemini
+    DjangoApp <-->|"Read-Only Source Fetch (Capped Bytes)"| ExtGitHub
 ```
 
 ---
 
-## 3. Component Decomposition (C4 Level 3 — Main Software Components)
+## 3. Component Architecture (C4 Level 3 — Modular OOP Services)
 
-Inside the `classroom` Django container, responsibilities are cleanly decomposed into **6 cohesive software components** following the **Controller $\to$ Service $\to$ Model/Repository** layered architecture:
+Business logic lives exclusively inside `classroom/services/` rather than Django views or fat models, ensuring single responsibility and high unit-testability.
 
 ```mermaid
 flowchart TB
-    subgraph Presentation["1. Presentation & Routing Layer (views.py & urls.py)"]
-        WebViews["Web UI Controllers<br/>(Lecturer Dashboard, Projector View, Student Hub)"]
-        RestAPI["REST API Controllers (/api/v1/...)<br/>(RFC 9457 Problem Details Error Handler)"]
-    end
+    Views["Django Web Views & /api/v1/ REST Controllers"]
 
-    subgraph DomainServices["2. Core Domain Service Components (services.py)"]
-        C1["Component A: AttendanceTokenService<br/>• 15s HMAC-SHA256 Token & 4-Digit PIN<br/>• 1-Bucket Grace Window Validator<br/>• SVG QR Code Generator"]
-        C2["Component B: AttendanceRegistrationService<br/>• Atomic Check-In & Duplicate Guard<br/>• Signed Device-Lock Verification"]
-        C3["Component C: SpreadsheetExportService<br/>• Streaming UTF-8-BOM CSV Builder<br/>• Styled OpenPyXL (.xlsx) Generator"]
-        C4["Component D: ClassroomInteractionService<br/>• Live/Offline Q&A Feed & Atomic Upvotes<br/>• Instant Poll Creation & Atomic Voting"]
-        C5["Component E: AIService (Phase 2)<br/>• Lecture Video/Transcript Summarizer<br/>• Deep Homework Review & Cohort Comparator<br/>• Graceful Offline Fallback Engine"]
-    end
+    Views --> RosterSvc["RosterService<br/>(CSV/XLSX Roster Parser & ID Matcher)"]
+    Views --> TokenSvc["AttendanceTokenService<br/>(15s HMAC QR + 4-Digit PIN + SVG)"]
+    Views --> RegSvc["AttendanceRegistrationService<br/>(Cookie Lock, Cutoff, Pending Queue, Overrides)"]
+    Views --> PhotoSvc["PhotoHeadcountService<br/>(OpenCV + YOLO ONNX Count & Image Purge)"]
+    Views --> ExportSvc["SpreadsheetExportService<br/>(Per-Lecture & Course Matrix CSV/XLSX)"]
+    Views --> InterSvc["ClassroomInteractionService<br/>(Tagged Q&A + Replies + Sequential Polls)"]
+    Views --> GitSvc["GitHubRepoService<br/>(Safe Public Repo Fetch & Filter)"]
+    Views --> GeminiSvc["GeminiAIService<br/>(Gemini 2.5 Flash Draft Summary & Batch 0-100 Grading)"]
+    Views --> ErrHandler["ProblemDetailsErrorHandler<br/>(RFC 9457 application/problem+json)"]
 
-    subgraph DataLayer["3. Persistence & Domain Model Layer (models.py)"]
-        ORM["Django ORM Models & Constraints<br/>(Course, LectureSession, AttendanceRecord,<br/>Comment, Poll, PollOption, PollVote,<br/>HomeworkAssignment, HomeworkSubmission)"]
-    end
-
-    WebViews --> C1 & C2 & C3 & C4 & C5
-    RestAPI --> C1 & C2 & C3 & C4 & C5
-    C1 & C2 & C3 & C4 & C5 --> ORM
+    RosterSvc & RegSvc & PhotoSvc & ExportSvc & InterSvc & GeminiSvc --> ORM["Django ORM & PostgreSQL 16"]
 ```
 
-### Detailed Responsibility of Each Software Component
+### 3.1 Core Service Responsibilities
 
-| Component ID | Component Name | Allocated SRS Requirements | Key Responsibilities & Interfaces |
-| :--- | :--- | :--- | :--- |
-| **COMP-01** | **`AttendanceTokenService`** | `REQ-ATT-02`, `REQ-ATT-03`, `NFR-SEC-01` | Deterministically computes the 15-second rotating `HMAC-SHA256` URL token (`12 hex chars`) and `4-digit corner PIN` from `(session.secret_seed, int(time.time() // 15))`. Validates incoming tokens against buckets `t` and `t-1` (grace window) and renders inline SVG QR codes. |
-| **COMP-02** | **`AttendanceRegistrationService`** | `REQ-ATT-01`, `REQ-ATT-04`, `REQ-ATT-05`, `REQ-ATT-06`, `NFR-REL-01` | Orchestrates student check-in: checks session state, delegates token verification to `COMP-01`, checks device-lock cookie, and executes an atomic database `INSERT` guarded by `UniqueConstraint(session, student_id)`. |
-| **COMP-03** | **`SpreadsheetExportService`** | `REQ-ATT-07`, `NFR-PERF-02` | Transforms a session's `AttendanceRecord` queryset into an in-memory UTF-8-BOM `.csv` stream or a formatted `.xlsx` workbook (`openpyxl`) with zero local disk state. |
-| **COMP-04** | **`ClassroomInteractionService`** | `REQ-COM-01`–`03`, `REQ-POL-01`–`03` | Manages real-time/offline comments (auto-tagging `is_live` based on session state), executes atomic `F('upvotes') + 1` increments, manages active polls, and records single-vote-per-student transactions. |
-| **COMP-05** | **`AIService` (Phase 2)** | `REQ-VID-01`–`02`, `REQ-HW-01`–`02`, `NFR-REL-02` | Encapsulates outbound calls to Google Gemini API with an 8-second timeout and circuit-breaker fallback to a local analytical engine for both lecture video summarization and cohort-comparative homework evaluation. |
-| **COMP-06** | **`Presentation & API Layer`** | `UI-01`, `UI-02`, `API-01`, `NFR-PERF-01`, `NFR-USA-01` | Serves responsive mobile-first student and projector views using **HTML5 + Bootstrap 5** (rendered by Django Templates with minimal vanilla JS polling), plus JSON `/api/v1/` endpoints with **RFC 9457 Problem Details** error serialization. |
-
----
-
-## 4. Application of Lecture 04a's 8 Principles for Robust Web Apps
-
-1. **Stateless Services:** Neither QR tokens nor exported spreadsheets are written to local container disk; QR tokens are computed mathematically via HMAC, and spreadsheets stream directly from memory (`io.StringIO` / `io.BytesIO`).
-2. **Scale Out, Not Up:** Any Cloud Run container instance can validate any 15-second QR token because `secret_seed` is stored in the shared relational database and time buckets rely on standard UTC epoch time.
-3. **Deliberate Caching & Lightweight Polling:** The `/api/v1/sessions/<code>/live-state/` endpoint returns a compact JSON payload (`< 2 KB`) every 2 seconds.
-4. **Idempotent & Atomic Operations:** Poll votes and attendance check-ins use strict database `UniqueConstraint`s and atomic `F()` updates so network retries never double-count a student or vote.
-5. **Timeouts Everywhere:** Outbound LLM API requests enforce a strict `timeout=8.0` seconds.
-6. **Graceful Degradation:** If Gemini API is unavailable or unconfigured, `AIService` seamlessly falls back to a deterministic structural analyzer so the user experience never breaks.
-7. **Security Essentials:** Parameterized ORM queries prevent SQL injection; signed HTTP-only cookies enforce device binding; CSRF tokens protect mutating web forms.
-8. **Observability:** Structured request logging and a `/healthz/` readiness probe endpoint for GCP Cloud Run health checks.
+| Component | Module / Owner | Core Responsibility |
+| :--- | :--- | :--- |
+| **`RosterService`** | `services/roster.py` | Parses uploaded `.csv`/`.xlsx` rosters (`Student ID`, `Full Name`), normalizes UTF-8/BOM text, upserts `CourseRosterEntry`, and resolves ID-based membership checks. |
+| **`AttendanceTokenService`** | `services/attendance_token.py` | Computes deterministic `15s` epoch-bucketed HMAC-SHA256 tokens and 4-digit PINs, validates `[bucket, bucket - 1]` (`30s` grace window), and renders inline SVG QR codes via `qrcode`. |
+| **`AttendanceRegistrationService`** | `services/attendance_reg.py` | Enforces signed `device_lock` cookie (1 student ID per device/session), auto-flags unknown IDs as `PENDING (Not on Roster)`, assigns `PRESENT`/`LATE` via cutoff, and processes lecturer Approve/Reject/manual toggles. |
+| **`PhotoHeadcountService`** | `services/photo_headcount.py` | Decodes uploaded lecture-hall photo bytes in memory with `opencv-python-headless`, runs local CPU `onnxruntime` (`YOLOv8n`/`YOLO11n` ONNX `person` detector), persists integer `photo_headcount`, supports manual adjustment, and immediately drops image buffers. |
+| **`SpreadsheetExportService`** | `services/exports.py` | Streams UTF-8-BOM CSV and formatted `.xlsx` (`openpyxl`) workbooks for both **Per-Lecture Sheets** and **Full-Course Attendance Matrices**, flagging Pending rows, omitting Rejected rows, and adding the Session Summary + QR-vs-Photo Gap block. |
+| **`ClassroomInteractionService`** | `services/interactions.py` | Manages `Question`/`Suggestion` comments, peer-anonymity display projection, 1-level `CommentReply` threads, lecturer resolution/pinning/moderation, atomic `F('upvotes') + 1`, `LIVE`->`OFFLINE` badge state, and sequential survey polls (presets + custom, blind pre-vote results, `UniqueConstraint(poll, student_id)`). |
+| **`GitHubRepoService`** | `services/github_repo.py` | Validates public GitHub URLs, downloads source trees cleanly with vendor/binary filtering and per-submission byte caps, and translates HTTP `404`/`403` into structured RFC 9457 errors. |
+| **`GeminiAIService`** | `services/gemini_ai.py` | Exclusive **Google Gemini API (`gemini-2.5-flash`)** client. Runs Part 5 transcript/audio/video extraction into 4-section `DRAFT` summaries (cleaning temporary media) and Part 6 cohort batch evaluation returning `0–100` integer scores, qualitative paragraphs, and anonymized peer context. |
+| **`ProblemDetailsErrorHandler`** | `services/errors.py` | Formats all `/api/v1/*` validation, conflict, auth, CV, GitHub, and Gemini failures as RFC 9457 `application/problem+json`. |
 
 ---
 
-## 5. Architecture Decision Records (ADRs) — Lecture 01a & 02a Standard
+## 4. Cross-Cutting Engineering Principles
+
+1. **Zero-Retention Media & Photo Privacy:** Classroom headcount photos never hit disk or PostgreSQL; CV inference runs on in-memory NumPy buffers and immediately releases them. Part 5 uploaded video/audio payloads are removed right after Gemini ingestion.
+2. **Stateless Token & Export Streaming:** Rolling QR SVGs, HMAC validation, CSVs (`io.StringIO`), and `.xlsx` workbooks (`io.BytesIO`) execute purely in RAM for effortless horizontal scaling on Cloud Run.
+3. **2-Second Lightweight Live State Polling:** `/api/v1/sessions/<code>/live-state/` serves a compact JSON snapshot (`< 2 KB` excluding long bodies) consumed by projector and mobile templates via vanilla `fetch`.
+4. **Concurrency Safety via ACID Constraints:** Check-ins and poll votes rely on PostgreSQL `UniqueConstraint`s paired with `django.db.models.F()` atomic increments—eliminating race conditions under 100+ simultaneous classroom submissions.
+5. **Fail-Loud External AI Reliability (No Mock Fallback):** Every Gemini API call enforces explicit timeouts, size checks, and bounded retries; persistent outages or invalid API credentials surface retryable RFC 9457 `503`/`504` responses rather than generating synthetic placeholder reviews or summaries.
+6. **Tenant Isolation & Role Boundaries:** Teachers authenticate via Django Auth and can access/export/grade only courses they own (`course.lecturer == request.user`). Students identify via `Student ID + Full Name` and receive strictly scoped views (never classmates' unmasked anonymous Q&A authors or classmates' homework source code/scores).
+
+---
+
+## 5. Architecture Decision Records (ADRs)
 
 ### ADR-01: Stateless Time-Bucketed HMAC-SHA256 for 15s Rotating QR & PIN
-* **Context:** We need a QR code (and corner 4-digit PIN) that rotates every 15 seconds to prevent students in class from forwarding links to absent friends, without hammering the database with write queries every 15 seconds or failing when a student scans at second `14.9`.
-* **Alternatives Considered:**
-  1. *Random DB token updated by a background cron every 15s:* Requires a separate background worker process and constant DB writes.
-  2. *Stateless Time-Bucketed HMAC-SHA256 (`bucket = int(time.time() // 15)`):* Deterministic, requires 0 DB writes, and allows checking both `bucket` and `bucket - 1` in `1.72 µs`.
-* **Decision:** Adopt **Stateless Time-Bucketed HMAC-SHA256** with a 1-bucket (`t` and `t-1`) grace window.
+- **Context:** QR/PIN check-in must block remote screenshot sharing without hammering PostgreSQL every 15 seconds or failing students mid-camera-focus.
+- **Decision:** Compute `token` and 4-digit `pin` deterministically from `(session.hmac_secret, int(epoch // 15))` and validate `[current_bucket, current_bucket - 1]` (`30s` total grace window), verified in-container at `1.31 us/op`.
 
-### ADR-02: 2-Second Stateless JSON Polling over Stateful WebSockets
-* **Context:** The lecturer's projector screen and students' phones need live updates for attendance counts, Q&A comments, and instant polls.
-* **Alternatives Considered:**
-  1. *WebSockets via Django Channels + Redis:* Requires deploying and paying for a dedicated Redis instance on GCP and managing persistent stateful connections.
-  2. *2-Second Async Fetch Polling against a lightweight JSON endpoint:* 100% stateless, works out-of-the-box on standard WSGI/Gunicorn and GCP Cloud Run free tier, and never suffers from dropped WebSocket reconnect bugs on mobile cellular networks.
-* **Decision:** Adopt **2-Second Stateless JSON Polling**.
+### ADR-02: 2-Second Stateless JSON Polling over WebSockets
+- **Context:** Live projector QR/poll updates and mobile Q&A feeds need real-time responsiveness without stateful Redis/Channels infrastructure overhead on Cloud Run.
+- **Decision:** Standardize on vanilla JS `setInterval(..., 2000)` HTTP JSON polling on stateless WSGI workers.
 
-### ADR-03: Embedded QR Token URL + Corner 4-Digit PIN Fallback
-* **Context:** Scanning a QR code should register a student automatically without typing a PIN, but students in the back row of a large auditorium might have trouble focusing their phone camera on the projector.
-* **Decision:** Embed the full check-in URL + HMAC token inside the QR code (`/attend/<code>/?t=<token>`) for 0-tap/1-tap scan registration, while simultaneously displaying a compact corner badge (`Join URL + Session Code + 4-digit PIN`) derived from the exact same 15-second HMAC bucket.
+### ADR-03: Embedded QR Token URL + Corner 4-Digit PIN + Device-Lock Cookie (No GPS)
+- **Context:** Indoor classroom GPS fails across multi-floor buildings, while back-row students sometimes struggle to scan small QR codes from afar.
+- **Decision:** Embed `/attend/<code>/?t=<token>` inside the SVG QR, pair it with a compact corner 4-digit PIN from the same 15s bucket, and bind each browser to one `Student ID` per session using a signed HTTP-only cookie (`DEVICE_LOCKED` on second ID).
+
+### ADR-04: Local CPU OpenCV + YOLOv8n/YOLO11n ONNX Runtime with Immediate Photo Purge
+- **Context:** Feature #1 requires effortless classroom headcount verification (e.g., lecturer shooting a podium photo), while privacy and container footprint matter on Cloud Run.
+- **Alternatives Rejected:** PyTorch + Ultralytics (~2+ GB image bloat); external Vision LLMs (latency + sending student faces off-site).
+- **Decision:** Use `opencv-python-headless` + `onnxruntime` running quantized/lightweight `YOLOv8n` or `YOLO11n` ONNX on CPU in memory, expose manual lecturer correction, and discard raw image bytes immediately after counting.
+
+### ADR-05: Exclusive Google Gemini API (`gemini-2.5-flash`) with Draft/Publish & Batch `0–100` Grading
+- **Context:** Earlier drafts considered a deterministic local fallback for AI features, which risked masking real API configuration errors and producing shallow pseudo-summaries.
+- **Decision:** Use **Google Gemini API (`gemini-2.5-flash`) exclusively** for Part 5 (`.vtt`/`.srt`/`.txt`/paste/`.mp4`/`.m4a`/`.mp3` -> 4-section `DRAFT` -> Lecturer `PUBLISH`) and Part 6 (batch comparative review -> `0–100` numeric score + qualitative paragraph + anonymized peer context). Surface explicit retryable RFC 9457 errors on API failure.
+
+### ADR-06: PostgreSQL 16 + Dual Auth Boundary (Teacher Accounts / Passwordless Student ID+Name)
+- **Context:** Multiple teachers need private ownership of courses, rosters, and spreadsheets, whereas forcing 100+ freshmen to register/verify passwords stalls class check-in.
+- **Decision:** Standardize on **PostgreSQL 16** everywhere, require `django.contrib.auth` login for lecturers, and identify students seamlessly via `Student ID + Full Name` paired with course roster ID matching and lecturer approval for unlisted entrants.

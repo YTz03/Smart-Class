@@ -1,317 +1,269 @@
-# Software Requirements Specification (SRS) — SmartClass (To-Dos #4 & #5)
+# Smart Class — Software Requirements Specification (SRS)
 
-**Project:** SmartClass: Web-Based Classroom Teaching & AI Learning Tool  
-**Standard:** IEEE 830 / Lecture 02a Specification Standard (Slides 5–11)  
-**Version:** 1.1 (Unified Requirements & Use Case Specification)  
-**Traces To:** [`docs/sow.md`](./sow.md) | **Traced By:** [`docs/sdd.md`](./sdd.md), [`docs/edd.md`](./edd.md), [`docs/stp-std.md`](./stp-std.md)  
-
----
-
-## 1. Introduction
-
-### 1.1 Purpose
-This Software Requirements Specification (SRS) defines what **SmartClass** must do and how its actors interact with it to achieve their goals. Following **Lecture 02a (Slides 2, 5–11)**, this document unifies:
-1. **System Context & Actor Goals** (UML Use Case Diagram).
-2. **Formal Use Case Specifications** (`UC-01` through `UC-06`, UML Activity Flow, and Agile User Stories with Gherkin acceptance criteria).
-3. **Testable Functional Requirements** (`REQ-*`) and **Measurable Non-Functional Requirements** (`NFR-*`) prioritized via **MoSCoW**.
-
-### 1.2 Scope
-SmartClass is a standalone, cloud-hosted (GCP Cloud Run), mobile-first web application for university classrooms. It addresses five core capabilities across two phases:
-* **Phase 1 — Core Classroom Live Interaction (KISS MVP):**
-  1. **Automatic Classroom Attendance & Spreadsheet Export (Main Feature):** 15-second rotating QR code with embedded cryptographic token (`?t=<token>`) + corner fallback 4-digit PIN, 1-tap/0-tap smartphone registration, and instant online/offline spreadsheet export (`.csv` and `.xlsx`).
-  2. **Real-Time & Offline Comments / Suggestions Feed:** Student Q&A and suggestions tagged `LIVE` or `OFFLINE`, with atomic upvoting and lecturer moderation.
-  3. **On-the-Spot (KISS) Instant Polls:** 1-click live comprehension polls with single-vote enforcement and real-time bar charts.
-* **Phase 2 — AI / LLM Learning Suite:**
-  4. **ML Class Video / Transcript Summary:** Automated structured summary generation from recorded lecture transcripts/media.
-  5. **Deep LLM Homework Review & Peer Comparison:** Individual AI evaluation plus cohort-wide comparative analysis across student submissions.
-
-### 1.3 Definitions, Acronyms, and Abbreviations
-* **KISS:** Keep It Simple, Stupid — minimizing UI friction and architectural complexity.
-* **HMAC Token:** 12-character hex digest derived via `HMAC-SHA256(secret_seed, session_code + ":" + time_bucket)` rotating every 15 seconds.
-* **Grace Window:** Accepting both the current 15-second time bucket (`t`) and the immediately preceding 15-second bucket (`t-1`, total validity $\le 30\text{ s}$) so students scanning right before a screen refresh are never falsely rejected.
-* **RFC 9457:** IETF Problem Details standard for structured JSON error responses (`type`, `title`, `status`, `detail`).
-* **MoSCoW:** Requirement prioritization (**M**ust Have, **S**hould Have, **C**ould Have, **W**on't Have).
+**Project:** Smart Class — Web-Based Classroom Engagement & AI Assessment Tool
+**Course:** Introduction to Software Engineering (OOP/OOD), Ariel University
+**Standard Alignment:** IEEE 830 / Lecture 02a (Integrated Use Cases inside SRS)
+**Document Role:** Assignment Ex2 To-Do #5 & #6
 
 ---
 
-## 2. Overall Description
+## 1. System Overview & Actors
 
-### 2.1 Product Perspective & System Boundary
-SmartClass operates as a self-contained, containerized web application on **Google Cloud Run**. Per Ex2 Guideline #1, it has **zero dependency** on Moodle, Zoom APIs, or Ariel University's "מידע אישי".
+| Actor | Auth Mechanism | Responsibilities & Access Boundaries |
+| :--- | :--- | :--- |
+| **Lecturer** *(Authenticated Teacher)* | Django Auth (`username` + `password` via `/accounts/login/`) | Creates courses; uploads `.csv`/`.xlsx` student rosters; opens/closes lecture sessions; sets late cutoffs; displays projector QR/PIN; uploads classroom photo for CV headcount; approves/rejects `Not on Roster` students; toggles manual attendance; exports sheets; moderates/replies/resolves Q&A; launches preset/custom polls; generates, edits, and publishes AI summaries; creates homework assignments and triggers batch `0–100` peer-comparative reviews. |
+| **Student** *(Zero-Password Participant)* | Enters **`Student ID`** + **`Full Name`** (stored in browser `localStorage` + signed HTTP-only device cookie) | Scans QR or enters 4-digit PIN to check in; submits `Question` / `Suggestion` items (optionally anonymous to peers), replies 1-level, and upvotes; votes once in active survey polls (results shown post-vote); reads published lecture summaries; submits homework via GitHub URL or file/code upload and views own `0–100` score, feedback, and anonymized class standing. |
+| **Google Gemini API** *(External AI Actor)* | HTTPS (`google-genai`, `gemini-2.5-flash`) | Processes lecture media/transcripts into 4-section draft summaries (Part 5) and performs cohort batch homework evaluation returning `0–100` scores and qualitative peer insights (Part 6). |
+| **GitHub API / Public Git** *(External Repo Actor)* | HTTPS read-only fetch | Supplies source trees from student-submitted public GitHub URLs for batch homework analysis. |
 
-### 2.2 User Classes and Characteristics (Actors)
-1. **Student (`Primary Mobile Actor`):** Connects via a standard smartphone web browser (Safari/Chrome over 4G/5G or Wi-Fi). Needs zero-install, zero-password attendance check-in, a live Q&A/poll interface during class, and access to lecture summaries and homework feedback after class.
-2. **Lecturer (`Primary Desktop/Projector Actor`):** Connects via a laptop browser projected onto the classroom screen. Needs 1-click session startup, a live rotating QR display, real-time attendance and poll visualizations, 1-click offline CSV/Excel downloads, and AI summary/homework cohort analytics.
-3. **LLM / AI Engine (`External System Actor`):** Google Gemini API (backed by a deterministic local fallback engine) invoked by the backend to process lecture transcripts and compare homework submissions.
+---
 
-### 2.3 UML Use Case Diagram (Lecture 02a Slide 10 Standard)
-The diagram below establishes the system boundary, actors, user goals, and `<<include>>` / `<<extend>>` relationships:
+## 2. Integrated Use Case Model (UML)
 
 ```mermaid
 flowchart LR
-    Student(["📱 Student"])
-    Lecturer(["💻 Lecturer"])
-    LLM(["🤖 LLM / AI Engine"])
+    Lecturer(["Lecturer (Authenticated)"])
+    Student(["Student (ID + Full Name)"])
+    Gemini(["Google Gemini API"])
+    GitHub(["GitHub Public Repo"])
 
-    subgraph SmartClass["SmartClass System Boundary"]
-        UC01(["UC-01: Mark Attendance Automatically<br/>(Rotating 15s QR Scan)"])
-        UC01_Val(["Verify 15s HMAC Token & Grace Window"])
-        UC01_Pin(["Enter Corner 4-Digit Fallback PIN"])
-        UC02(["UC-02: Export Attendance Spreadsheet<br/>(Online/Offline CSV & Excel)"])
-        UC03(["UC-03: Submit & Upvote Comments<br/>(Real-Time & Offline Q&A)"])
-        UC04(["UC-04: Launch & Vote in Instant Poll<br/>(KISS Live Poll)"])
-        UC05(["UC-05: Generate ML Class Video Summary"])
-        UC06(["UC-06: Perform Deep LLM Homework Review<br/>& Cohort Comparison"])
+    subgraph SmartClass ["Smart Class Web System"]
+        UC1["UC-01: Manage Course Roster & Sessions"]
+        UC2["UC-02: QR/PIN Check-In & Pending Approval"]
+        UC2P["UC-02b: Photo Headcount Audit (OpenCV+YOLO)"]
+        UC3["UC-03: Online Attendance & CSV/XLSX Export"]
+        UC4["UC-04: Live/Offline Tagged Q&A & Replies"]
+        UC5["UC-05: On-the-Spot Sequential Polls"]
+        UC6["UC-06: Draft & Publish Lecture Summary"]
+        UC7["UC-07: Batch Homework Review (0-100) & Peer Comparison"]
     end
 
-    Student --- UC01
-    Student --- UC03
-    Student --- UC04
-    Student --- UC06
+    Lecturer --> UC1
+    Lecturer --> UC2
+    Lecturer --> UC2P
+    Lecturer --> UC3
+    Lecturer --> UC4
+    Lecturer --> UC5
+    Lecturer --> UC6
+    Lecturer --> UC7
 
-    Lecturer --- UC02
-    Lecturer --- UC03
-    Lecturer --- UC04
-    Lecturer --- UC05
-    Lecturer --- UC06
+    Student --> UC2
+    Student --> UC4
+    Student --> UC5
+    Student --> UC6
+    Student --> UC7
 
-    UC01 -.->|"«include»"| UC01_Val
-    UC01_Pin -.->|"«extend»<br/>[back-row camera cannot focus]"| UC01
-    UC05 --- LLM
-    UC06 --- LLM
+    UC6 --> Gemini
+    UC7 --> Gemini
+    UC7 --> GitHub
 ```
 
-### 2.4 Operating Environment & Constraints
-* **Client Environment:** Mobile web browsers (`320px–430px` viewport) and desktop projector browsers (`1280px+` viewport).
-* **Server Environment:** Containerized Python 3.12 runtime running **Django 5.2 LTS + Gunicorn** inside **Docker** (for both local container execution and **GCP Cloud Run**).
-* **Database Environment:** **PostgreSQL 16** relational SQL database (`postgres:16` container in Docker Compose locally; **GCP Cloud SQL** in production via `DATABASE_URL`).
-* **Constraints:**
-  * **C-01 (Browser-Only):** No native mobile app installation permitted.
-  * **C-02 (Container-Only Execution):** All builds, migrations, and tests run strictly inside Docker containers.
-  * **C-03 (Implementable Design Only):** Every requirement and use case maps directly to implemented classes in [`docs/edd.md`](./edd.md).
+---
+
+## 3. Formal Use Case Specifications (6-Part Format)
+
+### UC-01: Course Creation, Roster Upload & Lecture Session Launch
+- **Actors:** Lecturer.
+- **Preconditions:** Lecturer is authenticated via Django Auth (`User`).
+- **Main Flow:**
+  1. Lecturer creates a `Course` (`code`, `title`, `semester`).
+  2. Lecturer uploads a `.csv` or `.xlsx` roster containing at least `Student ID` and `Full Name`.
+  3. `RosterService` validates headers, strips BOM/whitespace, normalizes IDs, and upserts `CourseRosterEntry` rows.
+  4. Before class, Lecturer opens a `LectureSession` (with `title`, `late_cutoff_minutes`, auto-generated short `session_code`, and `hmac_secret`).
+- **Postconditions:** Course roster is active; session transitions to `ACTIVE` and opens projector + student endpoints.
+- **Exceptions:** Malformed file or missing required `Student ID` / `Full Name` columns returns RFC 9457 `400 Bad Request` listing invalid row numbers.
+
+### UC-02: Fraud-Resistant QR/PIN Check-In, Pending Approval & Photo Headcount
+- **Actors:** Student, Lecturer.
+- **Preconditions:** `LectureSession.status == ACTIVE`.
+- **Main Flow:**
+  1. Projector renders inline SVG QR (`/attend/<code>/?t=<token>`) and a corner 4-digit PIN rotating every `15s`.
+  2. Student scans QR (or visits `/s/<code>/` and enters the 4-digit PIN), enters `Student ID` and `Full Name` (auto-filled from `localStorage` on repeat visits), and submits.
+  3. `AttendanceTokenService` verifies the HMAC token/PIN within the current bucket or `-1` bucket (`30s` total grace window).
+  4. `AttendanceRegistrationService` verifies the browser's signed `device_lock` cookie has not already checked in another `Student ID` for this session.
+  5. System checks `CourseRosterEntry` by **`Student ID`**:
+     - Found -> creates `AttendanceRecord` with `approval_status = APPROVED`.
+     - Not found -> accepts submission anyway with `approval_status = PENDING` and flag `not_on_roster = True`.
+  6. Time elapsed vs. `late_cutoff_minutes` assigns `status = PRESENT` or `LATE`.
+  7. Mid-lecture, Lecturer uploads a single classroom photo; `PhotoHeadcountService` runs local CPU **OpenCV + `YOLOv8n`/`YOLO11n` ONNX Runtime**, stores integer `photo_headcount`, shows Lecturer the QR vs. Photo gap (with optional manual adjustment field), and **discards raw photo bytes immediately**.
+- **Postconditions:** Student attendance is atomically committed (`UniqueConstraint(session, student_id)`); device cookie is set; raw image is gone.
+- **Exceptions:** Expired token/PIN -> `401 Unauthorized`; second `Student ID` from same device -> `409 Conflict` (`DEVICE_LOCKED`); duplicate check-in by same `Student ID` -> `409 Conflict` (`ALREADY_CHECKED_IN`); unreadable photo -> `422 Unprocessable Entity`.
+
+### UC-03: Online Attendance Moderation & Dual-Scope Spreadsheet Export
+- **Actors:** Lecturer.
+- **Preconditions:** Lecturer owns the `Course` / `LectureSession`.
+- **Main Flow:**
+  1. Lecturer opens the Online Attendance Table, searches by ID/Name, and filters by `All`, `Present`, `Late`, `Absent`, or `Not on Roster`.
+  2. For `Pending (Not on Roster)` rows, Lecturer clicks **Approve** (optionally enrolling into `CourseRosterEntry`) or **Reject** (`approval_status = REJECTED`).
+  3. Lecturer may click **Present / Late / Absent** toggles for any student who had phone issues or arrived late.
+  4. Lecturer chooses **Export Format (`CSV UTF-8-BOM` or `.xlsx`)** and **Scope (`Current Lecture Sheet` or `Full-Course Matrix`)**.
+  5. `SpreadsheetExportService` generates the file excluding `Rejected` rows, marking `Pending (Not on Roster)` rows visibly, computing enrolled percentages (Course Matrix), and appending the **Session Summary** block (Date, Title, Total Enrolled, Present/Late/Absent, Photo Headcount, QR vs. Photo Gap).
+- **Postconditions:** Downloaded spreadsheet renders Hebrew and English text cleanly in Excel/Sheets with zero encoding corruption.
+- **Exceptions:** Unauthorized lecturer attempting export receives `403 Forbidden`.
+
+### UC-04: Live & Offline Tagged Q&A Feed with Anonymity and Replies
+- **Actors:** Student, Lecturer.
+- **Preconditions:** `LectureSession` exists (`ACTIVE` -> `LIVE` badge, or `CLOSED` -> `OFFLINE` badge).
+- **Main Flow:**
+  1. Student enters message body, selects category **`Question`** or **`Suggestion`**, optionally checks **"Post Anonymously to Peers"**, and submits (`Student ID` + `Full Name` attached server-side).
+  2. Classmates view peer items (showing author name or `"Anonymous Peer"` if masked) while the Lecturer dashboard always displays real `Student ID` and `Full Name`.
+  3. Classmates or Lecturer post **1-level replies** (`CommentReply`); students click **Upvote** (`F('upvotes') + 1`).
+  4. Lecturer clicks **"Mark as Answer / Resolved"**, pins high-value questions to the top, or hides off-topic comments.
+  5. After the lecture closes, Q&A stays writable (`OFFLINE` badge) for async homework and exam clarifications.
+- **Postconditions:** Thread state updates every `2s` during live class and persists permanently for post-class review.
+- **Exceptions:** Empty body or non-session moderation attempt by a student returns `400` / `403`.
+
+### UC-05: On-the-Spot Sequential Survey Polls
+- **Actors:** Lecturer, Student.
+- **Preconditions:** `LectureSession.status == ACTIVE`.
+- **Main Flow:**
+  1. Lecturer clicks either a **Preset Template** (`Understanding Check`, `Pace Check`, `A/B/C/D`, `Yes/No`) OR enters a custom prompt with `2–5` options (survey-only; no correct-answer flag).
+  2. Any previously `ACTIVE` poll in the session is automatically closed and moved to **Session Poll History**.
+  3. Student screens poll and display the new active prompt + choices (**percentage bars hidden prior to voting**).
+  4. Student casts one vote; `UniqueConstraint(poll, student_id)` ensures exactly one vote while `F('vote_count') + 1` increments the chosen option safely under high concurrency.
+  5. Immediately after voting (or once Lecturer closes the poll), student sees live percentages.
+- **Postconditions:** Sequential poll archive preserved under Session Poll History.
+- **Exceptions:** Second vote by same `Student ID` on the same poll -> `409 Conflict`.
+
+### UC-06: Gemini Lecture Summary (Multi-Format Draft & Publish)
+- **Actors:** Lecturer, Google Gemini API, Student.
+- **Preconditions:** `GEMINI_API_KEY` configured; lecturer owns the `LectureSession`.
+- **Main Flow:**
+  1. Lecturer uploads a transcript (`.vtt`, `.srt`, `.txt`), pastes raw lecture notes, OR uploads audio/video (`.mp4`, `.m4a`, `.mp3`).
+  2. `GeminiAIService` sends the text or uploaded media file exclusively to **Google Gemini (`gemini-2.5-flash`)** requesting four structured JSON/Markdown blocks: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+  3. Any temporary audio/video upload is purged once Gemini completes extraction.
+  4. Output is saved as `summary_status = DRAFT` visible only to the Lecturer for inline editing.
+  5. Lecturer clicks **"Publish to Students"**, setting `summary_status = PUBLISHED`.
+- **Postconditions:** Published 4-part summary renders on the student course/session view.
+- **Exceptions:** Gemini API error/timeout/quota returns RFC 9457 `503 Service Unavailable` with retry guidance (never generates synthetic fallback text).
+
+### UC-07: Batch Homework Review (GitHub / Upload, `0–100` Score & Anonymized Peer Insights)
+- **Actors:** Lecturer, Student, GitHub API, Google Gemini API.
+- **Preconditions:** Lecturer has created a `HomeworkAssignment` for the course; students have submitted work.
+- **Main Flow:**
+  1. Student submits either a **public GitHub repository URL** OR code/text/file upload (`Student ID` + `Full Name` captured).
+  2. After the deadline/collection, Lecturer clicks **"Run Batch Peer Review"**.
+  3. For GitHub submissions, `GitHubRepoService` fetches allowed source files (ignoring binaries/vendor folders and respecting byte caps).
+  4. `GeminiAIService` evaluates the entire batch comparatively across all submissions, assigning each student:
+     - `score` (**`0–100` integer**),
+     - focused qualitative feedback paragraph (strengths, gaps, specific improvements),
+     - `anonymized_peer_insight` (e.g., *"Your architecture separated UI and services cleanly (top quartile); ~30% of the class skipped error handling."*).
+  5. Lecturer views the **unmasked Cohort Matrix** (all Student IDs, Names, Repo/Upload links, `0–100` scores, and comparative summary) and publishes results.
+  6. Each Student views *only* their own `0–100` score, qualitative feedback, and anonymized peer insight.
+- **Postconditions:** `HomeworkAssignment.cohort_summary` and `HomeworkSubmission` grades persisted; zero cross-student code/identity leakage.
+- **Exceptions:** Unreachable/private GitHub URL records a per-submission fetch warning without crashing remaining cohort evaluations; Gemini outage returns `503` without partial fabricated scores.
 
 ---
 
-## 3. System Features: Use Cases & Functional Requirements
+## 4. Check-In & Photo Headcount Activity Diagram
 
-Following **Lecture 02a (Slides 5–11)**, each feature module is specified first through its **Formal 6-Part Use Case(s)** (user goals and interaction flows) and immediately followed by its **Testable Functional Requirements (`REQ-*`)**.
-
----
-
-### 3.1 Feature Module 1: Automatic Classroom Attendance & Spreadsheet Export (MAIN FEATURE)
-
-#### `UC-01`: Mark Attendance Automatically via 15s Rotating QR Code
-* **Actor:** Student (Primary), Lecturer (Projecting screen)
-* **Preconditions:**
-  1. Lecturer has created and activated a `LectureSession` (`is_active = True`).
-  2. Projector screen displays the live QR code (rotating every 15s with embedded URL `/attend/<session_code>/?t=<token>`) and the small corner fallback widget (`Session Code + 4-digit PIN`).
-* **Main Success Flow (Returning Student — Zero-Tap Check-In):**
-  1. **Student** points their smartphone camera at the projected QR code and taps the browser link.
-  2. **System** opens `/attend/<session_code>/?t=<token>` and reads the student's saved `student_id` and `student_name` from browser `localStorage` / signed cookie.
-  3. **System** automatically submits `POST /api/v1/sessions/<session_code>/checkin/` with `student_id`, `student_name`, and `token`.
-  4. **System** verifies that `token` matches either the current 15-second HMAC time bucket (`t`) or the preceding bucket (`t-1` grace window).
-  5. **System** verifies the device-lock cookie is not bound to a different student for this session and inserts a new `AttendanceRecord` (`verification_method = 'QR_SCAN'`).
-  6. **System** returns `201 Created`, sets a signed device cookie, displays **"✓ Marked Present"** on the phone, and updates the Lecturer Dashboard roster within 2 seconds.
-* **Alternative & Error Flows:**
-  * **2a. First-Time Student on Device (No Saved Identity):**
-    * `2a.1` System displays a 2-field form (`Student ID`, `Full Name`) with the QR token pre-attached.
-    * `2a.2` Student enters `Student ID` and `Full Name` and taps **"Register & Check In"** (1 tap).
-    * `2a.3` System saves identity to `localStorage` and resumes at **Step 3**.
-  * **1a. Back-Row Camera Cannot Focus (Corner 4-Digit PIN Fallback — `<<extend>>`):**
-    * `1a.1` Student opens `/join` and enters the `Session Code` and `4-digit PIN` from the projector's corner widget.
-    * `1a.2` System validates the 4-digit PIN against buckets `t` and `t-1`, sets `verification_method = 'MANUAL_PIN'`, and resumes at **Step 5**.
-  * **4a. Expired QR Token / PIN (Forwarded Screenshot `> 30s` Old):**
-    * `4a.1` Token matches neither bucket `t` nor `t-1`. System returns `HTTP 403 Forbidden` (RFC 9457 title: `"Attendance Token Expired"`).
-  * **5a. Duplicate Check-In or Concurrent Race Condition:**
-    * `5a.1` Database raises `IntegrityError` on `UniqueConstraint(session, student_id)`. System returns `HTTP 409 Conflict` (`"Already Checked In"`).
-  * **5b. Buddy-Check-In Attempt (Same Phone Tries a Second Student ID):**
-    * `5b.1` System detects signed device cookie bound to another `student_id` for this session and returns `HTTP 403 Forbidden` (`"Device Locked to Another Student"`).
-* **Postconditions:** Exactly one `AttendanceRecord` exists for `(session, student_id)` in the database, and the student enters the Live Classroom Hub.
-
-#### UML Activity Diagram for `UC-01` (Lecture 02a Slide 11 Standard)
 ```mermaid
 flowchart TD
-    Start((●)) --> Scan["Student scans 15s QR Code<br/>(or enters Corner 4-Digit PIN)"]
-    Scan --> CheckActive{"[session active?]"}
-    CheckActive -- "[closed]" --> ErrClosed["Return 409 Session Closed"] --> End1(((●)))
-    CheckActive -- "[active]" --> CheckToken{"[token matches<br/>bucket t or t-1?]"}
-    CheckToken -- "[expired / invalid]" --> ErrToken["Return 403 Token Expired<br/>Prompt re-scan"] --> End2(((●)))
-    CheckToken -- "[valid]" --> CheckSaved{"[identity saved in<br/>phone browser?]"}
-    CheckSaved -- "[first time]" --> PromptID["Show 2-field form<br/>(Student ID + Name) -> 1 Tap"] --> CheckDevice
-    CheckSaved -- "[saved]" --> AutoSubmit["Auto-submit Check-In<br/>(0 Taps)"] --> CheckDevice
-    CheckDevice{"[device cookie locked<br/>to another student?]"}
-    CheckDevice -- "[locked to other ID]" --> ErrBuddy["Return 403 Device Locked"] --> End3(((●)))
-    CheckDevice -- "[allowed]" --> InsertDB{"[INSERT AttendanceRecord<br/>Unique(session, student_id)]"}
-    InsertDB -- "[duplicate]" --> Return409["Return 409 Already Checked In"] --> OpenHub
-    InsertDB -- "[inserted]" --> Return201["Return 201 Created<br/>Set device lock cookie"] --> OpenHub["Open Live Classroom Hub<br/>& Update Lecturer Roster"] --> End4(((●)))
+    A["Student scans 15s QR or enters 4-digit PIN"] --> B{"Valid token within 30s grace window?"}
+    B -- No --> B1["401 Expired/Invalid Token -> Re-scan Projector"]
+    B -- Yes --> C["Enter Student ID + Full Name (auto-filled if returning)"]
+    C --> D{"Device lock cookie already bound to another ID?"}
+    D -- Yes --> D1["409 Device Locked (Anti-Proxy)"]
+    D -- No --> E{"Student ID exists in CourseRosterEntry?"}
+    E -- Yes --> F["approval_status = APPROVED"]
+    E -- No --> G["approval_status = PENDING (Flag: Not on Roster)"]
+    F --> H{"Submitted after late_cutoff?"}
+    G --> H
+    H -- No --> I["status = PRESENT"]
+    H -- Yes --> J["status = LATE"]
+    I --> K["PostgreSQL UNIQUE(session, student_id) Commit + Set Cookie"]
+    J --> K
+
+    L["Lecturer uploads 1 Classroom Photo"] --> M["PhotoHeadcountService (OpenCV + YOLO ONNX CPU)"]
+    M --> N["Store integer photo_headcount & Discard Photo Bytes Immediately"]
+    N --> O["Display QR/Roster Count vs. Photo Headcount Gap"]
 ```
 
-#### `UC-02`: Export Attendance Spreadsheet (Online & Offline)
-* **Actor:** Lecturer
-* **Preconditions:** Lecturer is viewing the Lecturer Dashboard for a `LectureSession`.
-* **Main Success Flow:**
-  1. **Lecturer** inspects the live online attendance table on the dashboard and clicks **"Download CSV"** or **"Download Excel (.xlsx)"**.
-  2. **System** queries all `AttendanceRecord` rows for the session ordered by `checked_in_at`.
-  3. **System** generates the spreadsheet in memory (UTF-8 with BOM `\ufeff` for CSV; styled worksheet via `openpyxl` for `.xlsx`).
-  4. **System** streams `attendance_<session_code>.csv` or `.xlsx` to the lecturer's browser for offline use.
-* **Alternative Flows:**
-  * **2a. Zero Attendees Checked In:** System exports a valid spreadsheet containing the header row (`Student ID`, `Full Name`, `Session Code`, `Checked In At`, `Verification Method`) and zero data rows.
-* **Postconditions:** Lecturer possesses an accurate offline spreadsheet ready for Excel/Google Sheets.
+---
 
-#### Functional Requirements for Module 1 (Attendance & Export)
-| Req ID | Priority | Requirement Specification ("The system shall...") | Traces To | Verification |
-| :--- | :---: | :--- | :---: | :--- |
-| **REQ-ATT-01** | **Must** | The system shall allow a lecturer to create, activate, and close a `LectureSession` with a unique `session_code` and cryptographic `secret_seed`. | `UC-01` | `TC-ATT-01` |
-| **REQ-ATT-02** | **Must** | While a `LectureSession` is active, the system shall generate a new `HMAC-SHA256` token (`12 hex chars`) and `4-digit numeric PIN` every **15 seconds**, embedding the token directly inside the projected QR code URL (`/attend/<session_code>/?t=<token>`) and displaying the manual join link + 4-digit PIN in a corner widget. | `UC-01` | `TC-ATT-02` |
-| **REQ-ATT-03** | **Must** | The system shall accept an attendance token or 4-digit PIN if and only if it matches the current 15-second time bucket (`t`) or the immediately preceding bucket (`t-1`, total validity $\le 30\text{ s}$), rejecting expired/invalid tokens with `HTTP 403 Forbidden` in RFC 9457 format. | `UC-01` | `TC-ATT-03` |
-| **REQ-ATT-04** | **Must** | When a student opens a valid QR URL on their smartphone, the system shall register their attendance upon submitting `student_id` and `student_name` on their first visit (saving identity in `localStorage` and a signed cookie), and shall **automatically submit check-in on page load (0 taps)** on subsequent scans. | `UC-01` | `TC-ATT-04` |
-| **REQ-ATT-05** | **Must** | The system shall enforce a database-level `UniqueConstraint(session, student_id)` so duplicate or concurrent check-in requests for the same student return `HTTP 409 Conflict` without creating duplicate rows. | `UC-01` | `TC-ATT-05` |
-| **REQ-ATT-06** | **Must** | The system shall bind a signed device cookie upon check-in and reject attempts from the same mobile browser session to check in a different `student_id` for the same `LectureSession` with `HTTP 403 Forbidden`. | `UC-01` | `TC-ATT-06` |
-| **REQ-ATT-07** | **Must** | The system shall display a live-updating attendance roster on the Lecturer Dashboard and allow one-click offline export as both a **UTF-8-BOM CSV (`.csv`)** and a **Microsoft Excel (`.xlsx`)** file containing `Student ID`, `Full Name`, `Session Code`, `Checked In At`, and `Verification Method`. | `UC-02` | `TC-ATT-07` |
+## 5. Complete Functional Requirements Catalog (`REQ-*`)
+
+### 5.1 Foundation & Course Rosters (`REQ-CORE`)
+- **`REQ-CORE-01` (Multi-Teacher Auth):** Lecturers register/sign in via Django Auth (`django.contrib.auth`). Courses, rosters, sessions, polls, summaries, and homework assignments enforce ownership checks (`course.lecturer == request.user`).
+- **`REQ-CORE-02` (Course Roster Ingestion):** Teachers must be able to upload `.csv` or `.xlsx` rosters containing at least `Student ID` and `Full Name` (case-insensitive header mapping, UTF-8-BOM safe) and manually edit individual `CourseRosterEntry` rows.
+- **`REQ-CORE-03` (Zero-Password Student Identity):** Students never create accounts or passwords; every student action requires `Student ID` and `Full Name` (regardless of roster presence), cached via client `localStorage` + signed cookie for convenience.
+
+### 5.2 Part 1 — Attendance & Photo Headcount (`REQ-ATT`)
+- **`REQ-ATT-01` (Rolling 15s QR & Corner PIN):** Active sessions render an inline `<svg>` QR encoding `/attend/<code>/?t=<token>` plus a corner 4-digit PIN rotating every `15s` with a `1`-bucket (`30s` total) grace window.
+- **`REQ-ATT-02` (ID-Based Roster Matching & Pending Queue):** Check-ins match `CourseRosterEntry` strictly by `Student ID`. Unmatched IDs are saved with `approval_status = PENDING` (`not_on_roster = True`) until approved or rejected by the lecturer.
+- **`REQ-ATT-03` (Device-Lock Anti-Cheat):** Each device/browser session binds to at most one `Student ID` per lecture via an HTTP-only signed cookie (`409 Conflict` if used for a second ID).
+- **`REQ-ATT-04` (Late Cutoff & Manual Toggles):** Late arrivals after `late_cutoff_minutes` are tagged `LATE`; check-in stays open until session close; lecturers can manually mark/toggle any roster or pending student as `PRESENT`, `LATE`, or `ABSENT`.
+- **`REQ-ATT-05` (Local Photo Headcount & Privacy Purge):** Uploading one classroom photo invokes local CPU **OpenCV + `YOLOv8n`/`YOLO11n` ONNX Runtime**, stores only the integer headcount (plus optional manual adjustment), and deletes image bytes immediately after counting.
+
+### 5.3 Part 2 — Attendance Spreadsheets (`REQ-XLS`)
+- **`REQ-XLS-01` (Interactive Online Moderation Table):** Live table displays `Pending`, `Approved`, and `Rejected` records with text search, status filtering (`All`, `Present`, `Late`, `Absent`, `Not on Roster`), and inline 1-click Approve/Reject and status toggles.
+- **`REQ-XLS-02` (Dual-Scope Exports):** Both `CSV (UTF-8-BOM)` and `.xlsx (openpyxl)` exports support:
+  1. **Per-Lecture Sheet** (single session details), and
+  2. **Full-Course Attendance Matrix** (all course sessions as columns + overall `%` attended per enrolled student).
+- **`REQ-XLS-03` (Summary Block & Exclusion Rules):** Exports include `Approved` and clearly marked `Pending (Not on Roster)` rows, omit `Rejected` rows, and append a Summary Block listing Date, Session Title, Total Enrolled, Present/Late/Absent totals, Photo Headcount, and **QR vs. Photo Match Gap**.
+
+### 5.4 Part 3 — Real-Time & Offline Q&A (`REQ-QA`)
+- **`REQ-QA-01` (Tagged Comments & Peer Anonymity):** Students submit items tagged `Question` or `Suggestion` with an optional *"Post Anonymously to Peers"* toggle (classmates see `"Anonymous Peer"` while the lecturer always sees `Student ID` and `Full Name`).
+- **`REQ-QA-02` (1-Level Replies, Resolution & Upvotes):** Both peers and the lecturer can add 1-level `CommentReply` responses; lecturer can click *"Mark as Answer / Resolved"*, Pin, or Hide items; upvotes execute atomically (`F('upvotes') + 1`).
+- **`REQ-QA-03` (Live -> Offline Continuity):** Active sessions display a `LIVE` badge with 2-second polling; closed sessions switch to `OFFLINE` and remain writable for post-class questions.
+
+### 5.5 Part 4 — On-the-Spot Polls (`REQ-POLL`)
+- **`REQ-POLL-01` (Preset & Custom Survey Polls):** Lecturer creates 1-click preset polls (`Understanding Check`, `Pace Check`, `A/B/C/D`, `Yes/No`) or custom `2–5` option prompts in **survey-only mode** (no correct answers/scores).
+- **`REQ-POLL-02` (Sequential Active Poll + History):** Maximum one `ACTIVE` poll at a time per session; launching a new poll closes the previous one and archives it in the `Session Poll History` tab.
+- **`REQ-POLL-03` (Blind Voting & Uniqueness):** Students cannot see option counts/percentages until they submit a vote or the poll closes; enforced by PostgreSQL `UniqueConstraint(poll, student_id)`.
+
+### 5.6 Part 5 — Gemini Video & Transcript Summary (`REQ-AI-SUM`)
+- **`REQ-AI-SUM-01` (Multi-Format Inputs):** Accepts `.vtt`, `.srt`, `.txt` files, pasted text, or `.mp4`, `.m4a`, `.mp3` audio/video uploads.
+- **`REQ-AI-SUM-02` (Gemini-Only 4-Section Extraction):** Uses Google Gemini API (`gemini-2.5-flash`) exclusively (zero offline mock fallback) to produce *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+- **`REQ-AI-SUM-03` (Draft & Publish Workflow):** Saved in `DRAFT` status for lecturer review/editing; becomes student-visible only upon explicit publish action.
+
+### 5.7 Part 6 — Batch Homework Review (`REQ-AI-HW`)
+- **`REQ-AI-HW-01` (Dual Submission):** Students submit either a public GitHub repository URL (`https://github.com/<owner>/<repo>`) or direct text/file upload with `Student ID` + `Full Name`.
+- **`REQ-AI-HW-02` (Batch Cohort `0–100` Evaluation):** Lecturer triggers comparative cohort batch analysis via Gemini (`gemini-2.5-flash`) + GitHub source fetcher; produces a **`0–100` integer score**, focused qualitative feedback paragraph, and anonymized comparative notes per student.
+- **`REQ-AI-HW-03` (Cohort Privacy Isolation):** Students view only their own `0–100` score, feedback paragraph, and anonymized peer percentages; lecturer views the full unmasked cohort matrix.
 
 ---
 
-### 3.2 Feature Module 2: Real-Time & Offline Comments / Suggestions Feed
+## 6. Behavior-Driven Acceptance Scenarios (Gherkin)
 
-#### `UC-03`: Submit & Upvote Comments / Suggestions
-* **Actor:** Student, Lecturer
-* **Preconditions:** `LectureSession` exists.
-* **Main Success Flow:**
-  1. **Student** enters a question or suggestion in the **Q&A Feed** tab and taps **"Post"**.
-  2. **System** validates non-empty text, tags `is_live = True` if `session.is_active == True` (or `is_live = False` if submitted offline after class), and saves the `Comment`.
-  3. **System** displays the comment on the Lecturer Dashboard and student feeds within the 2-second polling cycle.
-  4. **Students** tap **Upvote (▲)** on a comment; **System** executes an atomic database increment `F('upvotes') + 1`.
-  5. **Lecturer** clicks **"Mark Resolved"** or **"Pin"** on the dashboard to moderate the feed.
-* **Alternative Flows:**
-  * **2a. Empty Comment Text:** System rejects whitespace-only payloads with `HTTP 422 Unprocessable Entity`.
-* **Postconditions:** Comment is persisted with accurate `LIVE`/`OFFLINE` badge, upvote count, and moderation flags.
+```gherkin
+Feature: Attendance Check-In, Pending Approval & Photo Headcount
+  Scenario: Unrecognized student checks in within 30s grace window and is audited by photo
+    Given course "CS101" has a roster with student "123456789"
+    And lecture session "L01" is ACTIVE with a 15-minute late cutoff
+    When student "999999999" ("Dana Cohen") scans the valid QR within 20 seconds (previous 15s bucket)
+    Then the check-in succeeds with HTTP 201 and approval_status "PENDING"
+    And a signed device-lock cookie is returned
+    When a classmate tries to submit student "123456789" from the same browser cookie
+    Then the server rejects the request with HTTP 409 Conflict ("DEVICE_LOCKED")
+    When the lecturer uploads a lecture-hall photo showing 22 people
+    Then PhotoHeadcountService stores integer 22, reports the QR vs Photo gap, and deletes the image
 
-#### Functional Requirements for Module 2 (Comments & Suggestions)
-| Req ID | Priority | Requirement Specification ("The system shall...") | Traces To | Verification |
-| :--- | :---: | :--- | :---: | :--- |
-| **REQ-COM-01** | **Must** | The system shall allow students to submit comments/suggestions to a `LectureSession`, automatically setting `is_live = True` when the session is active and `is_live = False` (`OFFLINE`) when closed. | `UC-03` | `TC-COM-01` |
-| **REQ-COM-02** | **Must** | The system shall allow students to upvote comments, incrementing `Comment.upvotes` atomically at the database level (`F('upvotes') + 1`). | `UC-03` | `TC-COM-02` |
-| **REQ-COM-03** | **Should** | The system shall allow the lecturer to toggle `is_resolved` and `is_pinned` on any comment. | `UC-03` | `TC-COM-03` |
-
----
-
-### 3.3 Feature Module 3: On-the-Spot (KISS) Instant Classroom Polls
-
-#### `UC-04`: Launch & Vote in an Instant Poll
-* **Actor:** Lecturer (creates poll), Student (votes)
-* **Preconditions:** `LectureSession` is active.
-* **Main Success Flow:**
-  1. **Lecturer** clicks a 1-click preset poll (or enters a custom question with 2–5 options) and clicks **"Launch Poll"**.
-  2. **System** deactivates any prior active poll for the session and creates the new active `Poll` and `PollOption` records.
-  3. **Student's** smartphone displays the active poll card within 2 seconds.
-  4. **Student** taps an option; **System** inserts `PollVote` (`UniqueConstraint(poll, student_id)`) and atomically increments `PollOption.vote_count` inside a single transaction.
-  5. **System** updates the live percentage bar charts on the Lecturer and Student screens.
-* **Alternative Flows:**
-  * **4a. Duplicate Vote Attempt:** Database `UniqueConstraint` blocks a second vote from the same `student_id` and returns `HTTP 409 Conflict` (`"Already Voted"`).
-  * **4b. Poll Closed Before Vote Arrives:** System returns `HTTP 409 Conflict` (`"Poll Closed"`).
-* **Postconditions:** Every participating student has at most one vote recorded, and option tallies match the exact count of `PollVote` rows.
-
-#### Functional Requirements for Module 3 (Instant Polls)
-| Req ID | Priority | Requirement Specification ("The system shall...") | Traces To | Verification |
-| :--- | :---: | :--- | :---: | :--- |
-| **REQ-POL-01** | **Must** | The system shall allow the lecturer to create and activate an on-the-spot `Poll` with a question and `2` to `5` `PollOption` choices (including 1-click preset templates). | `UC-04` | `TC-POL-01` |
-| **REQ-POL-02** | **Must** | The system shall enforce `UniqueConstraint(poll, student_id)` on `PollVote`, increment `PollOption.vote_count` atomically, and return `HTTP 409 Conflict` on duplicate vote attempts. | `UC-04` | `TC-POL-02` |
-| **REQ-POL-03** | **Must** | The system shall calculate and return real-time vote counts and percentages for each option within the 2-second polling cycle. | `UC-04` | `TC-POL-03` |
+Feature: Privacy-Preserving Batch Homework Evaluation (0-100)
+  Scenario: Student submits GitHub URL and views own score without seeing classmates' code
+    Given assignment "HW2" has 15 student submissions including public GitHub URLs
+    When the lecturer runs "Batch Peer Review"
+    Then GeminiAIService outputs a 0-100 score, qualitative paragraph, and anonymized peer note for each student
+    When student "123456789" views their HW2 feedback page
+    Then they see their score (e.g., 88/100) and anonymized cohort context
+    And zero classmate names or repository URLs are present in the HTTP response
+```
 
 ---
 
-### 3.4 Feature Module 4: ML Class Video / Transcript Summary (Phase 2)
+## 7. Non-Functional Requirements (`REQ-NFR`)
 
-#### `UC-05`: Generate ML Summary for Recorded Class Video
-* **Actor:** Lecturer (Primary), LLM Engine (Secondary)
-* **Preconditions:** Lecturer has a class recording transcript or media text from Zoom, Meet, or Google Classroom.
-* **Main Success Flow:**
-  1. **Lecturer** pastes or uploads the lecture recording transcript into the session's **ML Video Summary** panel and clicks **"Generate ML Summary"**.
-  2. **System** calls `AIService.summarize_lecture_video(transcript)`.
-  3. **System** persists the resulting structured JSON (`executive_summary`, `key_concepts`, `action_items`) on `LectureSession.video_summary` and displays it to Lecturer and Students.
-* **Alternative Flows:**
-  * **2a. External LLM Timeout or Missing Key:** `AIService` degrades gracefully to the built-in extractive summarizer and returns `200 OK` with a valid structured summary (`NFR-REL-02`).
-* **Postconditions:** `LectureSession.video_summary` is populated and accessible in the session hub.
-
-#### Functional Requirements for Module 4 (ML Video Summary)
-| Req ID | Priority | Requirement Specification ("The system shall...") | Traces To | Verification |
-| :--- | :---: | :--- | :---: | :--- |
-| **REQ-VID-01** | **Should** | The system shall allow the lecturer to upload or paste a class recording transcript/media text into a `LectureSession`. | `UC-05` | `TC-VID-01` |
-| **REQ-VID-02** | **Should** | The system shall process the transcript via `AIService` to generate and persist a structured JSON summary (`executive_summary`, `key_concepts`, `action_items`). | `UC-05` | `TC-VID-02` |
+| ID | Category | Measurable Target |
+| :--- | :--- | :--- |
+| **`REQ-NFR-01`** | **Concurrency & Performance** | Sustain 100+ simultaneous check-ins/votes/comments backed by PostgreSQL `UNIQUE` constraints + atomic `F()` operations with zero duplicate rows; non-AI/non-CV endpoints `< 300 ms` p95; local CPU CV headcount `< 5 s` on standard single classroom image. |
+| **`REQ-NFR-02`** | **Bilingual UTF-8 / RTL** | Full Hebrew & English support across HTML templates (`dir="auto"`), JSON payloads, PostgreSQL text columns, UTF-8-BOM CSV (`\ufeff`), and `openpyxl` `.xlsx` workbooks. |
+| **`REQ-NFR-03`** | **Portability & Deployment** | Container-only Docker runtime (`python:3.12-slim` + `postgres:16`); stateless Cloud Run compatible via `DATABASE_URL`, `SECRET_KEY`, and `GEMINI_API_KEY` env vars; zero SQLite. |
+| **`REQ-NFR-04`** | **Privacy & Error Contracts** | Classroom photos and temporary lecture audio/video files are deleted immediately after processing; all `/api/v1/*` error responses conform to RFC 9457 `application/problem+json`. |
 
 ---
 
-### 3.5 Feature Module 5: Deep LLM Homework Review & Peer Comparison (Phase 2)
+## 8. UI & Classroom Presentation Requirements
 
-#### `UC-06`: Deep LLM Homework Review & Cohort Comparison
-* **Actor:** Student (submits homework), Lecturer (triggers/views comparative evaluation), LLM Engine
-* **Preconditions:** Lecturer has created a `HomeworkAssignment`.
-* **Main Success Flow:**
-  1. **Students** submit their homework solutions (`HomeworkSubmission`) via the web app.
-  2. **Lecturer or Student** triggers **"Run Deep AI Review & Peer Comparison"**.
-  3. **System** passes all submissions for the assignment to `AIService.review_and_compare_homework()`.
-  4. **System** updates each `HomeworkSubmission` with personalized feedback (`score`, `strengths`, `improvements`, `peer_standing`) and updates `HomeworkAssignment.cohort_comparison_summary` (`average_score`, `common_mistakes`, `standout_approaches`).
-* **Postconditions:** Individual deep reviews and the class-wide comparison matrix are persisted and viewable.
-
-#### Functional Requirements for Module 5 (Homework Review & Comparison)
-| Req ID | Priority | Requirement Specification ("The system shall...") | Traces To | Verification |
-| :--- | :---: | :--- | :---: | :--- |
-| **REQ-HW-01** | **Should** | The system shall allow a lecturer to create a `HomeworkAssignment` and allow students to submit a `HomeworkSubmission` (`student_id`, `student_name`, `content`). | `UC-06` | `TC-HW-01` |
-| **REQ-HW-02** | **Should** | The system shall evaluate each `HomeworkSubmission` via `AIService` and compare it against all peer submissions for the same assignment, persisting both individual feedback and a cohort comparison summary. | `UC-06` | `TC-HW-02` |
-
----
-
-## 4. Agile User Stories & Gherkin Acceptance Criteria (Lecture 02a Slide 8)
-
-* **`US-01` (Zero-Tap QR Attendance):** *As a student arriving in class, I want to scan the projected 15s rotating QR code and have my attendance marked automatically so that I don't waste time typing codes.*
-  ```gherkin
-  Given an active LectureSession "CS101" with current 15s token "1a4b8f3791a7"
-  And a student with saved identity (student_id="318920100", name="Dana Levi") on their phone
-  When the student scans the QR code opening "/attend/CS101/?t=1a4b8f3791a7"
-  Then the system automatically records their attendance with method "QR_SCAN"
-  And the student sees "✓ Marked Present" in under 3 seconds
-  ```
-* **`US-02` (Blocking Forwarded WhatsApp Screenshots):** *As a lecturer, I want QR tokens and corner PINs to expire after 30 seconds (current 15s bucket + 15s grace window) so absent students cannot check in from home.*
-  ```gherkin
-  Given an active LectureSession "CS101" at time bucket T=100
-  When a student attempts to check in using a token generated at time bucket T=97 (45 seconds old)
-  Then the system rejects the request with HTTP 403 Forbidden and RFC 9457 title "Attendance Token Expired"
-  ```
-* **`US-03` (Instant Offline Spreadsheet Export):** *As a lecturer, I want to download the attendance list as a CSV or Excel file with one click so I have an offline record.*
-  ```gherkin
-  Given LectureSession "CS101" has 35 checked-in students
-  When the lecturer clicks "Download CSV" or "Download Excel (.xlsx)"
-  Then the browser downloads a valid spreadsheet containing all 35 rows within 500 ms
-  ```
-* **`US-04` (Instant Classroom Poll):** *As a lecturer, I want to launch a 1-click poll that pops up on students' phones so I can gauge comprehension live.*
-  ```gherkin
-  Given an active Poll "Do you understand Sequence Diagrams?"
-  When a student taps "Yes" on their phone
-  Then the option vote count increments atomically by 1 and a duplicate vote returns HTTP 409 Conflict
-  ```
-* **`US-05` (Comparative Homework AI Review):** *As a lecturer and student, I want an LLM to review homework submissions and compare them across the class so common mistakes and standout solutions are highlighted.*
-  ```gherkin
-  Given 3 students have submitted solutions to HomeworkAssignment "Ex2 OOD Design"
-  When the comparative AI review is triggered
-  Then each submission receives a score, strengths, improvements, and peer standing
-  And the assignment dashboard displays the cohort average, common mistakes, and standout approaches
-  ```
-
----
-
-## 5. External Interfaces & Non-Functional Requirements (NFRs)
-
-### 5.1 External Interface Requirements
-* **UI-01 (Projector Dashboard View — HTML5 + Bootstrap 5):** High-contrast responsive desktop interface built with HTML5 and Bootstrap 5 displaying the rotating SVG QR code (`>= 280x280 px`), 15s countdown progress bar, corner PIN widget, live attendance table, 1-click CSV/XLSX export buttons, live poll progress bars, and Q&A feed.
-* **UI-02 (Student Mobile View — HTML5 + Bootstrap 5):** Responsive mobile-first Bootstrap 5 viewport (`320px–430px` width) with large touch targets, auto-filled saved `student_id`/`student_name`, and tabbed/card navigation for Attendance Status, Live Polls, Q&A Feed, Video Summary, and Homework Review.
-* **API-01 (REST JSON & RFC 9457 Errors):** All JSON API endpoints under `/api/v1/` return standard HTTP status codes (`200`, `201`, `400`, `403`, `404`, `409`, `422`) with error bodies formatted per **RFC 9457 Problem Details**.
-
-### 5.2 Measurable Non-Functional Requirements (Lecture 02a Slide 6 Standard)
-| NFR ID | Category | Measurable Requirement Specification | Target Threshold |
-| :--- | :--- | :--- | :--- |
-| **NFR-PERF-01** | **Performance** | 95% of `POST /api/v1/sessions/<code>/checkin/` requests shall complete within **250 ms** under **70 parallel requests**. | $\text{p95} < 250\text{ ms}$ |
-| **NFR-PERF-02** | **Performance** | Generating and downloading a 200-student CSV or Excel (`.xlsx`) attendance spreadsheet shall complete within **500 ms**. | $< 500\text{ ms}$ |
-| **NFR-REL-01** | **Concurrency** | Under 50 simultaneous identical check-in requests for the same `(session, student_id)`, the database shall commit **exactly 1 record** and return `HTTP 409 Conflict` for the other 49. | $0$ duplicates |
-| **NFR-REL-02** | **Resilience** | If the external LLM API times out (`> 8 seconds`) or is unconfigured, `AIService` shall degrade gracefully to the local analyzer and return `200 OK` rather than `HTTP 500`. | $0$ unhandled `500`s |
-| **NFR-USA-01** | **Usability (KISS)** | A returning student scanning the QR code shall check in with **0 manual taps** in **$< 3\text{ seconds}$**; a first-time student shall complete check-in in **$\le 2$ fields and 1 tap** in **$\le 15\text{ seconds}$**. | $<3\text{ s}$ repeat / $\le 15\text{ s}$ first |
-| **NFR-SEC-01** | **Security** | Any QR token or 4-digit PIN older than two 15-second time buckets (`> 30 seconds`) shall be rejected with `100%` certainty (`HTTP 403`). | $100\%$ rejection $>30\text{ s}$ |
+1. **Projector Display View (`/session/<code>/projector/`):** High-contrast split layout readable from the back row of a lecture hall — large SVG QR code (`15s` countdown ring), crisp corner 4-digit PIN, live checked-in badge, and active poll prompt/live bars (no clutter).
+2. **Mobile Student Portal (`/s/<code>/` & `/attend/<code>/`):** Single-page tabbed mobile layout (`Check-In`, `Q&A (LIVE/OFFLINE)`, `Active Poll`, `Published Summary`, `Homework`); sticky `Student ID` + `Full Name` bar auto-filled after first entry.
+3. **Lecturer Control Center (`/lecturer/courses/...`):** Multi-teacher authenticated dashboard for roster CSV/XLSX upload, session creation/late-cutoff control, inline `Pending (Not on Roster)` approval/toggle table, single-photo headcount uploader & gap meter, Q&A moderation/resolution, 1-click preset & custom poll launcher, Gemini media summary editor/publisher, and batch `0–100` homework cohort matrix.

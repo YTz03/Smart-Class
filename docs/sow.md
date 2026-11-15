@@ -1,120 +1,127 @@
-# Scope of Work (SoW) — SmartClass (To-Do #3)
+# Smart Class — Statement of Work (SoW)
 
-**Project Title:** SmartClass: Web-Based Classroom Teaching & AI Learning Tool  
-**Course:** Introduction to Software Engineering (Ex2) — Ariel University  
-**Client / Sponsor:** Prof. Boaz Ben-Moshe  
-**Lifecycle Model:** Hybrid Model (Formal Review Gates `[PRD -> PDR -> CDR -> TRR -> Demo]` + Iterative Implementation Phases)  
-
----
-
-## 1. Objectives (Business Problem & Vision)
-Traditional university software ecosystems (**Moodle**, **Zoom**, and **"מידע אישי"**) suffer from high user friction, fragmented workflows, and a lack of native AI capabilities. Lecturers lose instructional time taking attendance, students lack a unified mobile channel for real-time classroom participation, and post-lecture review (video summarization and homework evaluation) remains manual.
-
-**Project Objective:**  
-Design, document, verify, and deploy a **KISS (Keep It Simple, Stupid)**, mobile-first web application (**SmartClass**) hosted on **Google Cloud Platform (GCP)** that provides:
-1. Frictionless, cheat-resistant **automatic classroom attendance** via a 15-second rotating QR code (with embedded token and corner fallback PIN) and instant **online/offline spreadsheet export**.
-2. **Real-time and offline student comments/suggestions** with peer upvoting.
-3. **On-the-spot (KISS) classroom polls** with live visual aggregation.
-4. **ML-generated summaries** of recorded class videos/transcripts.
-5. **Deep LLM homework reviews** including comparative analysis across student submissions.
+**Project:** Smart Class — Web-Based Classroom Engagement & AI Assessment Tool
+**Course:** Introduction to Software Engineering (OOP/OOD), Ariel University
+**Lecturer:** Prof. Boaz Ben-Moshe
+**Submission Deadline:** 25/11/2026
+**Document Role:** Assignment Ex2 To-Do #4 (*Statement of Work*)
 
 ---
 
-## 2. Concrete Deliverables
-To avoid the Lecture 02a pitfall of *"vague deliverables ('a working system')"*, the project delivers the following verifiable artifacts:
+## 1. Executive Summary & Objectives
 
-| Deliverable ID | Deliverable Name | Artifact Location | Description |
-| :--- | :--- | :--- | :--- |
-| **D-01** | Repository & Front-Door Guide | [`README.md`](../README.md) | Problem statement, project scope, quickstart commands, and documentation index. |
-| **D-02** | Technical Tools Spike Report | [`docs/tools.md`](./tools.md) | Hands-on benchmark evaluation of candidate technologies tested in real life. |
-| **D-03** | Scope of Work (SoW) | [`docs/sow.md`](./sow.md) | This agreement defining scope boundaries, milestones, acceptance criteria, risks, and PERT estimates. |
-| **D-04 & D-05** | Software Requirements Spec (SRS) & Use Cases | [`docs/srs.md`](./srs.md) | Testable Functional (`REQ-*`) and Non-Functional (`NFR-*`) requirements unified with formal Use Cases (`UC-*`), UML Use Case & Activity diagrams, and Gherkin user stories. |
-| **D-06** | System Design Document (SDD) | [`docs/sdd.md`](./sdd.md) | High-level C4 Context, Container, and Component architecture + ADRs. |
-| **D-07** | Engineering Design Document (EDD) | [`docs/edd.md`](./edd.md) | Low-level UML Class Diagrams, Sequence Diagrams, State Machine, DB schema, and REST API contracts. |
-| **D-08** | Testing Strategy (STP & STD) | [`docs/stp-std.md`](./stp-std.md) | Test Plan, class-level Test Descriptions, concurrency tests, and Traceability Matrix. |
-| **D-09** | SmartClass Web Application | `smartclass/`, `classroom/`, `Dockerfile` | Production-ready Django web app (Phase 1 Core Classroom + Phase 2 AI Tools) running strictly inside Docker / GCP Cloud Run. |
-| **D-10** | Live Class Demo & Script | `docs/demo.md` | 10-minute requirement-mapped live classroom demonstration. |
-| **D-11** | Project Conclusion Report | `docs/conclusion.md` | Final retrospective, Plan vs. Actual analysis, and lessons learned. |
+**Smart Class** is a standalone, mobile-friendly Django web application built for university lectures. It solves five recurring classroom friction points—fraud-resistant attendance verification, attendance auditing/reporting, low-friction student Q&A, live pulse polling, lecture recording summarization, and cohort-aware homework feedback—without requiring external LMS integrations or native mobile installations.
+
+Core architectural principles:
+1. **KISS First:** Zero external accounts for students (frictionless ID + Full Name entry), single projector dashboard + mobile web view, and container-only Docker execution (`python:3.12-slim` + `PostgreSQL 16`).
+2. **Design Only What Can Be Implemented:** Every component, entity, and workflow specified across `docs/` maps 1-to-1 to the implemented Django application and test suite.
+3. **Privacy by Design:** Classroom verification photos are processed locally in memory and immediately deleted (only integer headcounts persist); student homework peer comparisons never reveal classmates' identities or source code.
 
 ---
 
-## 3. In-Scope vs. Out-of-Scope Boundaries
+## 2. Scope of Work & Functional Deliverables
 
-### 3.1 In Scope
-* **Phase 1 (Core Live Classroom MVP):**
-  * Lecturer session creation and projector dashboard with a **15-second rotating QR code** (encoding the direct check-in URL + HMAC token) and a **small corner fallback widget** showing the manual URL + 4-digit rotating PIN.
-  * Student smartphone scan-to-register flow (1-tap initial check-in; automatic 0-tap check-in on subsequent scans via saved browser identity) with anti-spoofing device binding.
-  * Live attendance roster and **online/offline spreadsheet export** in `.csv` (UTF-8-BOM) and `.xlsx` formats.
-  * Real-time (`LIVE`) and asynchronous (`OFFLINE`) student Q&A / suggestion feed with upvoting and lecturer moderation.
-  * On-the-spot (KISS) instant polls with atomic vote counting and live bar chart visualization.
-* **Phase 2 (AI / LLM Learning Module):**
-  * Upload and processing of lecture video transcripts/recordings to generate structured ML summaries.
-  * Deep LLM homework evaluation comparing individual student submissions against the broader class cohort.
-* **Cloud Deployment:** Containerized deployment on **Google Cloud Platform (GCP Cloud Run)**.
+### Foundation: Roles, Authentication & Course Rosters
+- **Teacher / Lecturer Accounts:** Standard authenticated Django accounts (`django.contrib.auth`). Lecturers sign in to create/manage courses, upload rosters, launch sessions, review attendance/headcounts, moderate Q&A, run polls, draft/publish AI summaries, and trigger batch homework reviews.
+- **Course Roster Ingestion (Course Start):** Each course requires an uploaded roster (`.csv` or `.xlsx`) containing at least **`Student ID`** and **`Full Name`**. Lecturers may also add/update entries manually.
+- **Zero-Password Student Identity:** Students do not register passwords. When scanning a QR/URL or accessing Q&A/Polls/Homework, every student submits **both `Student ID` and `Full Name`** regardless of roster presence (persisted client-side via `localStorage` + signed cookie for instant reuse). Matching against the course roster strictly keys on **`Student ID`**.
 
-### 3.2 Explicitly Out of Scope (Non-Goals)
-Per Ex2 Guideline #1 and Lecture 02a Slide 4 (*"No out-of-scope list = every new idea becomes 'included'"*):
-1. **No Moodle Integration:** The system will not sync grades, courses, or rosters with Moodle.
-2. **No Direct Zoom / Google Meet OAuth API Integration:** The system processes exported video recordings or transcripts rather than embedding inside the Zoom client.
-3. **No "מידע אישי" Integration:** No connection to Ariel University's internal administrative portal or SSO.
-4. **No Native Mobile App Stores:** No iOS App Store or Google Play Store binary builds; students interact strictly via their mobile web browser.
+### Part 1: Attendance Marking & Photo Headcount Verification
+- **Rolling 15s QR + 4-Digit PIN Fallback:** Live projector endpoint generates a server-side SVG QR (`/attend/<code>/?t=<hmac_token>`) and a compact corner 4-digit PIN rotating every **15 seconds**, accepting a **1-bucket grace window (30 seconds total)** to tolerate camera focus delay.
+- **Anti-Cheat Without Geolocation:** Signed device-lock cookie limits each browser/device to one `Student ID` check-in per lecture session (preventing friend proxy check-ins without unreliable indoor GPS).
+- **Roster Matching & Late Policy:**
+  - ID on course roster -> status **`Approved`** automatically (`Present` or `Late`).
+  - ID *not* on course roster -> accepted and flagged **`Pending (Not on Roster)`** so the lecturer can approve (and optionally add to roster) or reject in 1 click.
+  - Configurable **Late Cutoff** time marks post-cutoff check-ins as **`Late`** while keeping check-in open until the session ends; lecturers can also manually toggle `Present` / `Late` / `Absent`.
+- **Single-Photo Lecture-Hall Headcount:** Lecturer uploads a single classroom photo from phone/laptop. Local CPU computer vision (**OpenCV + `YOLOv8n` / `YOLO11n` via `ONNX Runtime`**) detects seated/standing people, returns an integer count, lets the lecturer adjust manually if partially occluded, and **discards the photo bytes immediately** after counting.
 
----
+### Part 2: Online & Exportable Attendance Spreadsheets
+- **Interactive Online Attendance Table:** Displays `Pending Approval`, `Approved`, and `Rejected` records with live search (`ID`/`Name`), status filters (`All`, `Present`, `Late`, `Absent`, `Not on Roster`), and inline 1-click **Approve / Reject** and **Present / Late / Absent** controls.
+- **Dual-Scope Exports (`UTF-8-BOM CSV` & Formatted `.xlsx` via `openpyxl`):**
+  - **Per-Lecture Sheet:** Date, Session Title, Enrolled Student rows, `Approved` + clearly flagged `Pending (Not on Roster)` rows (excluding `Rejected` rows), and a **Session Summary Block** (Total Enrolled, Present/Late/Absent counts, Photo Headcount, QR vs. Photo Match Gap).
+  - **Full-Course Attendance Matrix:** Cumulative grid of all enrolled students across every closed/completed lecture column plus overall attendance percentage (`%`).
 
-## 4. Milestones, Review Gates & PERT Effort Estimation
+### Part 3: Real-Time & Offline Q&A Feed
+- **Dual-Tag Stream:** Students submit comments tagged as **`Question`** or **`Suggestion`**.
+- **Optional Peer Anonymity:** Students may toggle **"Post Anonymously to Peers"** (hides their name from fellow students while always recording verified `Student ID` and `Full Name` for the lecturer).
+- **Threaded 1-Level Replies & Resolution:** Peers or the lecturer can post 1-level replies; the lecturer can click **"Mark as Answer / Resolved"**, pin important items, hide/delete inappropriate comments, and students can upvote (`F('upvotes') + 1`).
+- **Seamless Live -> Offline Continuity:** Session Q&A displays a **`LIVE`** badge during class and remains open post-lecture with an **`OFFLINE`** badge for asynchronous homework and exam questions.
 
-Following Lecture 03a (Slide 4 & Slide 12), the project is structured around formal review gates and estimated using the **Three-Point PERT Formula**:
-$$E = \frac{O + 4M + P}{6}$$
-*(where $O$ = Optimistic hours, $M$ = Most Likely hours, $P$ = Pessimistic hours)*.
+### Part 4: On-the-Spot (KISS) Polls
+- **Survey-Only Live Polling (No Quiz Grading):**
+  - **1-Click Presets:** `Understanding Check`, `Pace Check`, `A/B/C/D`, `Yes/No`.
+  - **Custom Polls:** Free-text prompt with **2 to 5** options.
+- **Sequential Poll Lifecycle:** Multiple polls can be launched per session (strictly **one active poll at a time**); prior closed polls move to a **Session Poll History** tab.
+- **Anti-Bias Visibility & Uniqueness:** Live distribution bars remain hidden from students until they vote (or the lecturer closes the poll); enforced by database `UniqueConstraint(poll, student_id)`.
 
-| Gate / Phase | Milestone & Deliverables | Entry / Exit Criteria | $O$ (h) | $M$ (h) | $P$ (h) | Expected $E$ (h) |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| **Gate 1: PRD & SRR** | `README.md`, `tools.md`, `sow.md`, `srs.md` | **Exit:** Scope agreed; all requirements & use cases testable and assigned unique IDs. | 2.0 | 3.0 | 6.0 | **3.3 h** |
-| **Gate 2: PDR & CDR** | `sdd.md`, `edd.md`, `stp-std.md` | **Exit:** Architecture approved; UML Class & Sequence diagrams baselined; every `REQ` traced to a class and test (`TC`). | 2.5 | 4.0 | 7.5 | **4.3 h** |
-| **Phase 1 Build & TRR** | Core Django App: Rotating QR Attendance + CSV/XLSX Export + Live Q&A + Instant Polls + Unit/Concurrency Tests | **Exit:** 100% of Phase 1 automated tests (`STD`) passing inside Docker container; zero duplicate check-in race conditions. | 3.0 | 5.0 | 9.0 | **5.3 h** |
-| **Phase 2 Build & GCP** | ML Video Summary + LLM Homework Review/Comparison + `Dockerfile` + GCP Cloud Run deployment | **Exit:** Live HTTPS URL active on GCP; all 5 features operational end-to-end. | 2.5 | 4.0 | 8.5 | **4.5 h** |
-| **Gate 3: Final Demo** | `demo.md`, `conclusion.md`, Live 10-Min Class Presentation | **Exit:** Rehearsed 10-min live demo proving all requirements against acceptance criteria. | 1.0 | 1.5 | 3.0 | **1.7 h** |
-| **Total** | **End-to-End Project Delivery** | **All 11 Ex2 To-Do Items Completed** | **11.0** | **17.5** | **34.0** | **19.1 h** |
+### Part 5: ML Class Video & Transcript Summarizer
+- **Multi-Format Input:** Accepts lecture transcripts (`.vtt`, `.srt`, `.txt`), direct text paste, OR audio/video files (`.mp4`, `.m4a`, `.mp3`).
+- **Google Gemini API Exclusive (`gemini-2.5-flash`):** Generates a structured 4-part summary: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+- **Draft & Publish Gate:** Generated output is saved as a **`DRAFT`** visible only to the lecturer for editing/review before clicking **"Publish to Students"**.
 
----
-
-## 5. Objective Acceptance Criteria
-Each deliverable is accepted by the client/reviewer only when the following verifiable criteria are satisfied:
-
-1. **AC-01 (Complete Documentation & Traceability):** All documents (`D-01` through `D-08`) exist in the repository, and 100% of Functional Requirements (`REQ-*`) trace forward to a Use Case (`UC-*`), a Low-Level Class (`EDD`), and an automated Test Case (`TC-*`).
-2. **AC-02 (Scan-to-Register Attendance & Anti-Cheating):** Scanning the projected 15s QR code registers a student in $\le 1$ tap on first visit (and 0 taps on repeat visits), rejects expired tokens (`>30s` old) with `HTTP 403`, and prevents duplicate check-ins under concurrent load (`HTTP 409 Conflict`).
-3. **AC-03 (Online/Offline Spreadsheet Export):** Clicking "Export CSV" or "Export Excel (.xlsx)" on the Lecturer Dashboard downloads a valid spreadsheet containing all checked-in students' IDs, names, timestamps, and verification methods within `<1 second`.
-4. **AC-04 (Real-Time Q&A and Polls):** Student comments and poll votes appear on the Lecturer Dashboard within `<= 3 seconds` of submission.
-5. **AC-05 (AI Summary & Homework Comparison):** Uploading a class transcript produces a structured summary, and triggering Homework Review generates individual feedback plus a cohort comparison summary.
-6. **AC-06 (Automated Verification & Live Demo):** `docker compose run --rm web python manage.py test` passes with 0 failures, and the full flow executes within the 10-minute classroom demo window.
+### Part 6: Deep LLM Homework Review & Peer Comparison
+- **Dual Student Submission:** Students submit either a **public GitHub repository URL** (fetched and filtered via GitHub REST API / shallow fetch) OR direct code/text/file upload.
+- **Batch Comparative Evaluation:** After submissions are collected, the lecturer triggers a **batch analysis** via Google Gemini API (`gemini-2.5-flash`) across the class cohort.
+- **0–100 Numeric Grading & Qualitative Feedback:** Each submission receives a **`0–100` integer score**, a focused qualitative feedback paragraph (strengths, gaps, specific suggestions), and anonymized cohort standing.
+- **Privacy Partitioning:** Students see only their own score, feedback, and anonymized comparative insights (e.g., approach percentages); lecturers see the full unmasked comparative cohort matrix.
 
 ---
 
-## 6. Risk Register & Mitigation Matrix (Lecture 03a Slide 13)
+## 3. Out of Scope (Explicit Exclusions)
 
-| Risk ID | Risk Description | Prob. | Impact | Concrete Mitigation Strategy |
-| :--- | :--- | :---: | :---: | :--- |
-| **R-01** | **15s QR Boundary Race Condition:** Student scans QR code at second `14.8`, and page loads at second `15.4` after QR has rotated on screen. | High | High | Implement a **1-bucket sliding grace window** in `AttendanceTokenService.verify_token_or_pin()` that accepts both `current_bucket` (`t`) and `previous_bucket` (`t-1`), giving a seamless 30-second validity window while blocking screenshots forwarded later. |
-| **R-02** | **Back-Row Camera Focus Failure:** A student sitting far from the projector cannot focus their phone camera on the QR code. | Med | Med | Display a compact **Corner Fallback Widget** (`Join URL + Session Code + 4-digit rotating PIN`) alongside the QR code. |
-| **R-03** | **Concurrent Check-In Burst:** 100 students scan the QR code simultaneously, causing duplicate rows or connection contention. | Med | High | Use **PostgreSQL 16** (`postgres:16` in Docker Compose / GCP Cloud SQL), enforce `UniqueConstraint(fields=['session', 'student_id'])`, and catch `IntegrityError` atomically to return `HTTP 409 Conflict`. |
-| **R-04** | **External LLM API Quota / Network Outage During Demo:** Gemini API times out or hits rate limits during the live 10-minute presentation. | Med | High | Apply Lecture 04a **Graceful Degradation**: bound LLM calls with a strict timeout and include a deterministic local fallback analyzer so the demo never crashes. |
-| **R-05** | **Classroom Wi-Fi Instability:** University Wi-Fi blocks local peer-to-peer laptop connections. | High | High | Host the app on **GCP Cloud Run** with a public `https://` URL so students scan over standard 4G/5G cellular data; keep a local Docker container setup + backup video as Plan B. |
+To prevent scope creep and honor Ex2 constraints, the following are strictly **out of scope**:
+1. Integrations with **Moodle**, **Zoom APIs**, or university **"מידע אישי"** portals.
+2. Native iOS/Android mobile apps or offline PWA sync queues.
+3. GPS / IP geofencing attendance checks.
+4. Local/deterministic mock LLM fallback generators (Gemini API is the sole AI backend).
+5. Permanent archival of uploaded lecture-hall photos or video files after processing.
+6. Automated unit-test execution sandboxes inside student-submitted GitHub repos (Gemini evaluates fetched repository code statically/semantically).
 
 ---
 
-## 7. Assumptions & RACI Responsibility Matrix (Lecture 03a Slide 14)
+## 4. Deliverables & Alignment with Assignment Ex2 (12-Item Plan)
 
-### Assumptions
-* Students possess a smartphone with a standard camera and web browser (Safari / Chrome) and cellular/Wi-Fi connectivity.
-* The classroom has a projector connected to the lecturer's laptop.
+| Ex2 To-Do # | Deliverable Artifact | Repository / Submission Target | Status / Schedule |
+| :---: | :--- | :--- | :--- |
+| **1** | Repository, problem definition & scope | [README.md](../README.md) | Updated with finalized Parts 1–6 |
+| **2** | Assignment registration form submission | Course Google Form | Submitted by team |
+| **3** | Technical tools report (real-life spikes) | [tools.md](./tools.md) | Core stack verified; CV/Gemini/GitHub spikes scheduled pre-build |
+| **4** | Statement of Work (SoW) | [sow.md](./sow.md) *(this file)* | Current Phase |
+| **5** | Software Requirements Specification (SRS) | [srs.md](./srs.md) | Current Phase |
+| **6** | Main Use Cases (integrated inside SRS) | [srs.md](./srs.md) | Current Phase |
+| **7** | Software Design Document (SDD) | [sdd.md](./sdd.md) | Current Phase |
+| **8** | Engineering Design Document (EDD) | [edd.md](./edd.md) | Current Phase |
+| **9** | Test Plan & Test Descriptions (STP/STD) | [stp-std.md](./stp-std.md) | Current Phase |
+| **10** | Implemented & tested KISS Django + Docker app | `smartclass/` & `classroom/` | Next Phase (upon doc sign-off) |
+| **11** | Live 10-minute in-class demonstration | Deployed on GCP Cloud Run / Docker | Scheduled (~25/11/2026) |
+| **12** | Final conclusion & results summary | Updated in `README.md` / submission | Post-demo completion |
 
-### RACI Matrix
-*(R = Responsible, A = Accountable, C = Consulted, I = Informed)*
+---
 
-| Activity | Project Lead (Student) | AI Engineering Agent | Course Lecturer / Client |
-| :--- | :---: | :---: | :---: |
-| **SoW, SRS & Use Cases (`D-01`–`D-05`)** | **A, R** | **R** | **C** |
-| **Architecture & UML Design (`D-06`–`D-07`)** | **A** | **R** | **I** |
-| **Django Implementation & GCP Deploy (`D-09`)** | **A, R** | **R** | **I** |
-| **Testing Strategy & Automated Suite (`D-08`)** | **A** | **R** | **I** |
-| **10-Minute Live Classroom Demo (`D-10`)** | **A, R** | **C** | **A (Acceptance)** |
+## 5. Architecture & OOP Design Commitments
+
+- **Modular OOP Service Layer:** Domain logic is encapsulated into cohesive services separated from Django HTTP views: `RosterService`, `AttendanceTokenService`, `AttendanceRegistrationService`, `PhotoHeadcountService`, `SpreadsheetExportService`, `ClassroomInteractionService`, `GeminiAIService`, and `GitHubRepoService`.
+- **Target Deployment Topology:** Stateless Docker container (**GCP Cloud Run**) backed by managed **PostgreSQL 16** (**GCP Cloud SQL**) via `DATABASE_URL`; identical topology mirrored locally via Docker Compose (`python:3.12-slim` + `postgres:16`).
+- **Standardized Error Contracts:** All JSON API errors return **RFC 9457 Problem Details** (`application/problem+json`).
+
+---
+
+## 6. Risk Register & Mitigations
+
+| ID | Risk | Impact | Likelihood | Concrete Mitigation |
+| :--- | :--- | :--- | :--- | :--- |
+| **R-01** | Proxy QR check-in (sharing QR photo via messaging app) | Compromised attendance integrity | Medium | 15s HMAC rotating QR URL + `30s` total 1-bucket grace window + signed browser cookie locking 1 `Student ID` per device per session + **Photo Headcount vs. QR Check-in gap alert**. |
+| **R-02** | Classroom photo occlusion / lighting reduces CV headcount accuracy | Under-counted students behind laptops/desks | Medium | Run `YOLOv8n`/`YOLO11n` ONNX container spike on real podium photos beforehand, expose confidence/manual-adjustment input beside the automatic integer count, and keep raw QR list unaffected. |
+| **R-03** | Concurrent HTTP burst (100+ students scanning/voting simultaneously) | Race conditions, duplicate check-ins/votes | High | PostgreSQL `UNIQUE` constraints (`(session, student_id)`, `(poll, student_id)`), `F()` atomic upvote/vote increments, and `psycopg 3` + Gunicorn multi-worker pool. |
+| **R-04** | Google Gemini API quota limit, network timeout, or large media payload | Summary or batch homework job fails mid-request | Medium | Explicit HTTP timeouts, file-size validation before upload, bounded retry with exponential backoff, and clean **RFC 9457 Problem Details (`503` / `504`)** reporting to the lecturer so jobs can be safely retried without corrupting partial state *(no synthetic fallback content)*. |
+| **R-05** | Student enters wrong `Student ID` / typo on unauthenticated check-in | Check-in lands in `Pending` or fails roster match | Medium | Enforce `Student ID` + `Full Name` fields together, persist verified identity in `localStorage` + signed cookie after first scan, and let the lecturer approve/link/reject flagged `Not on Roster` entries inline. |
+| **R-06** | GitHub repo URL is private, deleted, huge (monorepo/node_modules), or rate-limited | Homework batch review crashes or exceeds token budget | Medium | Pre-flight GitHub URL validation returning Problem Details on `404`/`403`, skip binary/vendor directories, cap source-file bytes per repo, and persist per-submission error status without failing the whole batch. |
+
+---
+
+## 7. Acceptance Criteria (Definition of Done)
+
+The project is complete when:
+1. `docker compose up --build` boots PostgreSQL 16 and Django 5.2 LTS cleanly from a clean slate with zero manual local `.venv` steps.
+2. Every `REQ-*` in [srs.md](./srs.md), every class/method in [edd.md](./edd.md), and every `TC-*` in [stp-std.md](./stp-std.md) maps 1-to-1 and passes automated pytest/Django test suites inside Docker.
+3. All six classroom features execute live end-to-end with real PostgreSQL persistence, real local OpenCV+YOLO ONNX headcount, real `.csv`/`.xlsx` downloads, and real Google Gemini API calls for media summary and GitHub/file batch `0–100` homework evaluation.
