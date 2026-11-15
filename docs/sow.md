@@ -56,12 +56,12 @@ Core architectural principles:
 
 ### Part 5: ML Class Video & Transcript Summarizer
 - **Multi-Format Input:** Accepts lecture transcripts (`.vtt`, `.srt`, `.txt`), direct text paste, OR audio/video files (`.mp4`, `.m4a`, `.mp3`).
-- **Google Gemini API Exclusive (`gemini-2.5-flash`):** Generates a structured 4-part summary: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+- **Google Gemini API Exclusive (`gemini-3.5-flash-lite`):** Generates a structured 4-part summary: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
 - **Draft & Publish Gate:** Generated output is saved as a **`DRAFT`** visible only to the lecturer for editing/review before clicking **"Publish to Students"**.
 
 ### Part 6: Deep LLM Homework Review & Peer Comparison
 - **Dual Student Submission:** Students submit either a **public GitHub repository URL** (fetched and filtered via GitHub REST API / shallow fetch) OR direct code/text/file upload.
-- **Batch Comparative Evaluation:** After submissions are collected, the lecturer triggers a **batch analysis** via Google Gemini API (`gemini-2.5-flash`) across the class cohort.
+- **Batch Comparative Evaluation:** After submissions are collected, the lecturer triggers a **batch analysis** via Google Gemini API (`gemini-3.5-flash-lite`) across the class cohort.
 - **0–100 Numeric Grading & Qualitative Feedback:** Each submission receives a **`0–100` integer score**, a focused qualitative feedback paragraph (strengths, gaps, specific suggestions), and anonymized cohort standing.
 - **Privacy Partitioning:** Students see only their own score, feedback, and anonymized comparative insights (e.g., approach percentages); lecturers see the full unmasked comparative cohort matrix.
 

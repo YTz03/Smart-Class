@@ -1,0 +1,350 @@
+{% extends "classroom/base.html" %}
+{% block title %}{{ course.code }} ({{ session.session_code }}) — Student Portal{% endblock %}
+{% block content %}
+<div class="sc-section-header d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <span class="sc-pill sc-pill-indigo font-mono">{{ course.code }}</span>
+      <span class="sc-pill sc-pill-neutral font-mono">Session {{ session.session_code }}</span>
+    </div>
+    <h1 class="h4 fw-bold mb-0" dir="auto">{{ course.code }} — {{ session.title }}</h1>
+  </div>
+  <span id="stu-mode-badge" class="badge-live fs-6">LIVE</span>
+</div>
+
+<!-- Persistent Student Identity Bar -->
+<div class="card p-3 mb-4">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-5">
+      <label class="form-label small fw-semibold mb-1"><i class="bi bi-person-vcard me-1 text-primary"></i>Student ID (Required)</label>
+      <input type="text" id="stu-id" class="form-control font-mono" placeholder="e.g. 318920100" required>
+    </div>
+    <div class="col-md-5">
+      <label class="form-label small fw-semibold mb-1"><i class="bi bi-person me-1 text-primary"></i>Full Name (Required)</label>
+      <input type="text" id="stu-name" class="form-control" dir="auto" placeholder="Full Name" required>
+    </div>
+    <div class="col-md-2 d-grid">
+      <button id="save-id-btn" class="btn btn-outline-dark">
+        <i class="bi bi-check2-circle me-1"></i>Save ID
+      </button>
+    </div>
+  </div>
+</div>
+
+<ul class="nav nav-pills sc-nav-pills mb-4" role="tablist">
+  <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-checkin"><i class="bi bi-qr-code me-1"></i>Check-In</button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-qa"><i class="bi bi-chat-left-text me-1"></i>Q&amp;A</button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-poll"><i class="bi bi-bar-chart me-1"></i>Active Poll</button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-summary"><i class="bi bi-journal-text me-1"></i>Published Summary</button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-hw"><i class="bi bi-code-slash me-1"></i>Homework</button></li>
+</ul>
+
+<div class="tab-content">
+  <div class="tab-pane fade show active" id="tab-checkin">
+    <div class="card p-4">
+      <h2 class="h5 fw-bold mb-1">Attendance Check-In</h2>
+      <p class="small text-muted mb-3">Enter the rotating 4-digit PIN displayed on the projector screen, or scan the QR code.</p>
+      <form id="checkin-form" class="row g-2">
+        <div class="col-md-8">
+          <input type="text" id="checkin-token" class="form-control form-control-lg font-mono" value="{{ prefill_token }}" placeholder="4-digit PIN (or scanned QR token)" required>
+        </div>
+        <div class="col-md-4 d-grid">
+          <button type="submit" class="btn btn-success btn-lg">
+            <i class="bi bi-check-circle me-1"></i>Mark My Attendance
+          </button>
+        </div>
+      </form>
+      <div id="checkin-msg" class="mt-3"></div>
+    </div>
+  </div>
+
+  <div class="tab-pane fade" id="tab-qa">
+    <div class="card p-4 mb-3">
+      <h2 class="h5 fw-bold mb-3">Ask a Question or Suggestion</h2>
+      <form id="qa-form">
+        <div class="row g-2 mb-2 align-items-center">
+          <div class="col-md-4">
+            <select id="qa-cat" class="form-select">
+              <option value="QUESTION">Question</option>
+              <option value="SUGGESTION">Suggestion</option>
+            </select>
+          </div>
+          <div class="col-md-8 d-flex align-items-center">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" id="qa-anon">
+              <label class="form-check-label small" for="qa-anon">Post Anonymously to Peers (Lecturer still sees ID)</label>
+            </div>
+          </div>
+        </div>
+        <textarea id="qa-body" rows="2" class="form-control mb-2" dir="auto" placeholder="Type your question or suggestion..." required></textarea>
+        <button type="submit" class="btn btn-primary">
+          <i class="bi bi-send me-1"></i>Post to Feed
+        </button>
+      </form>
+      <div id="qa-post-msg" class="small mt-2"></div>
+    </div>
+    <div id="stu-qa-list" class="vstack gap-2"></div>
+  </div>
+
+  <div class="tab-pane fade" id="tab-poll">
+    <div class="card p-4 mb-3">
+      <h2 class="h5 fw-bold mb-3">Live Survey Poll</h2>
+      <div id="stu-active-poll"></div>
+    </div>
+    <div class="card p-4">
+      <h3 class="h6 fw-bold mb-2 text-uppercase text-muted" style="letter-spacing: 0.04em;">Session Poll History</h3>
+      <div id="stu-poll-history" class="vstack gap-2"></div>
+    </div>
+  </div>
+
+  <div class="tab-pane fade" id="tab-summary">
+    <div class="card p-4" id="stu-summary-box">
+      <p class="text-muted mb-0">No published summary yet for this lecture.</p>
+    </div>
+  </div>
+
+  <div class="tab-pane fade" id="tab-hw">
+    <div class="card p-4">
+      <h2 class="h5 fw-bold mb-3">Course Homework Portal</h2>
+      <div class="list-group">
+        {% for hw in assignments %}
+        <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 py-3">
+          <div>
+            <div dir="auto" class="fw-bold">{{ hw.title }}</div>
+            {% if hw.has_attachment %}
+            <div class="small text-muted mt-1">
+              <i class="bi bi-paperclip me-1"></i>{{ hw.attachment_name }} ({{ hw.attachment_size_display }})
+            </div>
+            {% endif %}
+          </div>
+          <div class="d-flex gap-2">
+            {% if hw.has_attachment %}
+            <a href="{% url 'homework_attachment' hw.id %}?download=1" class="btn btn-sm btn-outline-secondary">
+              <i class="bi bi-download me-1"></i>Brief
+            </a>
+            {% endif %}
+            <a href="{% url 'student_homework' hw.id %}" class="btn btn-sm btn-outline-primary">
+              Submit / View Score <i class="bi bi-arrow-right ms-1"></i>
+            </a>
+          </div>
+        </div>
+        {% empty %}
+        <div class="text-muted text-center py-3">No homework assignments yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const CODE = "{{ session.session_code }}";
+const sidEl = document.getElementById("stu-id");
+const nameEl = document.getElementById("stu-name");
+sidEl.value = localStorage.getItem("smartclass_student_id") || "";
+nameEl.value = localStorage.getItem("smartclass_student_name") || "";
+
+function persistStudentId() {
+  const sid = sidEl.value.trim();
+  const sname = nameEl.value.trim();
+  localStorage.setItem("smartclass_student_id", sid);
+  localStorage.setItem("smartclass_student_name", sname);
+  return { sid, sname };
+}
+document.getElementById("save-id-btn").addEventListener("click", () => {
+  persistStudentId();
+  refreshStudent();
+});
+
+document.getElementById("checkin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { sid, sname } = persistStudentId();
+  const msg = document.getElementById("checkin-msg");
+  const res = await fetch(`/api/v1/sessions/${CODE}/checkin/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      student_id: sid,
+      student_name: sname,
+      token: document.getElementById("checkin-token").value.trim(),
+    }),
+  });
+  const data = await res.json();
+  if (res.ok) {
+    msg.className = "mt-3 alert alert-success";
+    const note = data.not_on_roster ? " (Pending lecturer roster approval)" : "";
+    msg.textContent = `Checked in as ${data.status}${note}.`;
+  } else {
+    msg.className = "mt-3 alert alert-danger";
+    msg.textContent = data.detail || "Check-in failed.";
+  }
+});
+
+document.getElementById("qa-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { sid, sname } = persistStudentId();
+  const res = await fetch(`/api/v1/sessions/${CODE}/comments/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      student_id: sid,
+      student_name: sname,
+      category: document.getElementById("qa-cat").value,
+      body: document.getElementById("qa-body").value,
+      is_anonymous_to_peers: document.getElementById("qa-anon").checked,
+    }),
+  });
+  const msg = document.getElementById("qa-post-msg");
+  if (res.ok) {
+    document.getElementById("qa-body").value = "";
+    msg.className = "small mt-2 text-success fw-semibold";
+    msg.textContent = "Posted!";
+    refreshStudent();
+  } else {
+    const err = await res.json();
+    msg.className = "small mt-2 text-danger";
+    msg.textContent = err.detail || "Failed to post.";
+  }
+});
+
+async function refreshStudent() {
+  const sid = encodeURIComponent(sidEl.value.trim());
+  const res = await fetch(`/api/v1/sessions/${CODE}/live-state/?student_id=${sid}`);
+  if (!res.ok) return;
+  const data = await res.json();
+
+  const badge = document.getElementById("stu-mode-badge");
+  badge.textContent = data.qa_mode;
+  badge.className = data.qa_mode === "LIVE" ? "badge-live fs-6" : "badge-offline fs-6";
+
+  // Active poll
+  const pBox = document.getElementById("stu-active-poll");
+  if (data.active_poll) {
+    const p = data.active_poll;
+    const wrap = document.createElement("div");
+    const q = document.createElement("h3"); q.className = "h6 fw-bold mb-3"; q.textContent = p.question;
+    wrap.appendChild(q);
+    p.options.forEach(opt => {
+      if (p.results_visible) {
+        const line = document.createElement("div");
+        line.className = "mb-3";
+        const lbl = document.createElement("div");
+        lbl.className = "d-flex justify-content-between small fw-medium";
+        const ls = document.createElement("span"); ls.textContent = opt.label;
+        const vs = document.createElement("span"); vs.className = "font-mono"; vs.textContent = `${opt.vote_count} (${opt.percentage}%)`;
+        lbl.append(ls, vs);
+        const barWrap = document.createElement("div"); barWrap.className = "progress mt-1"; barWrap.style.height = "9px";
+        const bar = document.createElement("div"); bar.className = "progress-bar bg-primary"; bar.style.width = `${opt.percentage}%`;
+        barWrap.appendChild(bar);
+        line.append(lbl, barWrap);
+        wrap.appendChild(line);
+      } else {
+        const btn = document.createElement("button");
+        btn.className = "btn btn-outline-primary w-100 text-start mb-2 py-2";
+        btn.textContent = opt.label;
+        btn.onclick = async () => {
+          const { sid: s } = persistStudentId();
+          await fetch(`/api/v1/polls/${p.id}/vote/`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ student_id: s, option_id: opt.id }),
+          });
+          refreshStudent();
+        };
+        wrap.appendChild(btn);
+      }
+    });
+    pBox.replaceChildren(wrap);
+  } else {
+    pBox.textContent = "No active poll right now.";
+  }
+
+  // Poll history
+  const hBox = document.getElementById("stu-poll-history");
+  const hFrag = document.createDocumentFragment();
+  (data.poll_history || []).forEach(hp => {
+    const card = document.createElement("div");
+    card.className = "border rounded-3 p-3 small bg-light bg-opacity-50";
+    const title = document.createElement("strong"); title.className = "d-block mb-1"; title.textContent = hp.question;
+    card.appendChild(title);
+    hp.options.forEach(o => {
+      const r = document.createElement("div");
+      r.textContent = `${o.label}: ${o.vote_count} (${o.percentage}%)`;
+      card.appendChild(r);
+    });
+    hFrag.appendChild(card);
+  });
+  hBox.replaceChildren(hFrag);
+
+  // Q&A list
+  const qaBox = document.getElementById("stu-qa-list");
+  const qFrag = document.createDocumentFragment();
+  (data.comments || []).forEach(c => {
+    const card = document.createElement("div");
+    card.className = `card p-3 ${c.is_resolved ? "border-success" : ""}`;
+    const top = document.createElement("div");
+    top.className = "d-flex justify-content-between small text-muted mb-1";
+    top.textContent = `[${c.category}] ${c.author_display}${c.is_pinned ? " • Pinned" : ""}${c.is_resolved ? " • Resolved" : ""}`;
+    const body = document.createElement("p");
+    body.className = "mb-2"; body.dir = "auto"; body.textContent = c.body;
+    const row = document.createElement("div");
+    row.className = "d-flex gap-2 mb-2";
+    const upBtn = document.createElement("button");
+    upBtn.className = "btn btn-sm btn-outline-secondary";
+    upBtn.textContent = `Upvote (${c.upvotes})`;
+    upBtn.onclick = async () => { await fetch(`/api/v1/comments/${c.id}/upvote/`, { method: "POST" }); refreshStudent(); };
+    row.appendChild(upBtn);
+    card.append(top, body, row);
+
+    (c.replies || []).forEach(rep => {
+      const repDiv = document.createElement("div");
+      repDiv.className = "ms-3 ps-2 border-start small mb-1";
+      repDiv.textContent = `${rep.author_display}: ${rep.body}`;
+      card.appendChild(repDiv);
+    });
+
+    const repForm = document.createElement("div");
+    repForm.className = "input-group input-group-sm mt-2";
+    const repIn = document.createElement("input");
+    repIn.type = "text"; repIn.className = "form-control"; repIn.placeholder = "Reply...";
+    const repSend = document.createElement("button");
+    repSend.className = "btn btn-outline-primary"; repSend.textContent = "Reply";
+    repSend.onclick = async () => {
+      const { sid: s, sname } = persistStudentId();
+      if (!repIn.value.trim()) return;
+      await fetch(`/api/v1/comments/${c.id}/replies/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ author_id: s, author_name: sname, body: repIn.value.trim() }),
+      });
+      refreshStudent();
+    };
+    repForm.append(repIn, repSend);
+    card.appendChild(repForm);
+    qFrag.appendChild(card);
+  });
+  qaBox.replaceChildren(qFrag);
+
+  // Published Summary
+  const sumBox = document.getElementById("stu-summary-box");
+  if (data.published_summary) {
+    const s = data.published_summary;
+    const wrap = document.createElement("div");
+    const h1 = document.createElement("h3"); h1.className = "h5 fw-bold"; h1.textContent = "Executive Summary";
+    const p1 = document.createElement("p"); p1.dir = "auto"; p1.textContent = s.executive_summary;
+    wrap.append(h1, p1);
+    [["Key Technical Concepts", s.key_concepts], ["Topic Timeline", s.topic_timeline], ["Next-Class Action Items", s.action_items]].forEach(([title, arr]) => {
+      const h = document.createElement("h4"); h.className = "h6 fw-bold mt-3"; h.textContent = title;
+      const ul = document.createElement("ul");
+      (arr || []).forEach(item => { const li = document.createElement("li"); li.dir = "auto"; li.textContent = item; ul.appendChild(li); });
+      wrap.append(h, ul);
+    });
+    sumBox.replaceChildren(wrap);
+  }
+}
+
+refreshStudent();
+setInterval(refreshStudent, 2000);
+</script>
+{% endblock %}

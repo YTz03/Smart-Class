@@ -1,0 +1,291 @@
+from django.db import IntegrityError, transaction
+from django.db.models import F
+from django.utils import timezone
+
+from classroom.models import (
+    Comment,
+    CommentReply,
+    LectureSession,
+    Poll,
+    PollOption,
+    PollVote,
+)
+from classroom.services.errors import (
+    DuplicateVoteError,
+    NotFoundProblemError,
+    PollClosedError,
+    ValidationProblemError,
+)
+
+POLL_PRESETS = {
+    Poll.PresetType.UNDERSTANDING: (
+        "How well do you follow the material so far?",
+        ["Fully clear", "Mostly clear", "Somewhat confused", "Lost - slow down"],
+    ),
+    Poll.PresetType.PACE: (
+        "How is the pace of the lecture?",
+        ["Too slow", "Just right", "Too fast"],
+    ),
+    Poll.PresetType.ABCD: (
+        "Select your answer:",
+        ["A", "B", "C", "D"],
+    ),
+    Poll.PresetType.YESNO: (
+        "Yes or No?",
+        ["Yes", "No"],
+    ),
+}
+
+
+class ClassroomInteractionService:
+    @staticmethod
+    def post_comment(
+        session: LectureSession,
+        student_id: str,
+        student_name: str,
+        category: str,
+        body: str,
+        is_anonymous_to_peers: bool = False,
+    ) -> Comment:
+        sid = str(student_id or "").strip()
+        name = str(student_name or "").strip()
+        text = str(body or "").strip()
+        cat = str(category or Comment.Category.QUESTION).strip().upper()
+        if not sid or not name:
+            raise ValidationProblemError("Both Student ID and Full Name are required.")
+        if not text:
+            raise ValidationProblemError("Comment body cannot be empty.")
+        if cat not in {Comment.Category.QUESTION, Comment.Category.SUGGESTION}:
+            raise ValidationProblemError(
+                f"Invalid category '{category}'. Allowed: QUESTION, SUGGESTION."
+            )
+        return Comment.objects.create(
+            session=session,
+            student_id=sid,
+            student_name=name,
+            category=cat,
+            body=text,
+            is_anonymous_to_peers=bool(is_anonymous_to_peers),
+        )
+
+    @staticmethod
+    def post_reply(
+        comment: Comment,
+        author_role: str,
+        author_id: str,
+        author_name: str,
+        body: str,
+        is_anonymous_to_peers: bool = False,
+    ) -> CommentReply:
+        text = str(body or "").strip()
+        aid = str(author_id or "").strip()
+        aname = str(author_name or "").strip()
+        if not aid or not aname:
+            raise ValidationProblemError("Reply author ID and name are required.")
+        if not text:
+            raise ValidationProblemError("Reply body cannot be empty.")
+        role = (
+            CommentReply.AuthorRole.LECTURER
+            if author_role == CommentReply.AuthorRole.LECTURER
+            else CommentReply.AuthorRole.STUDENT
+        )
+        return CommentReply.objects.create(
+            comment=comment,
+            author_role=role,
+            author_id=aid,
+            author_name=aname,
+            is_anonymous_to_peers=bool(is_anonymous_to_peers)
+            if role == CommentReply.AuthorRole.STUDENT
+            else False,
+            body=text,
+        )
+
+    @staticmethod
+    def upvote_comment(comment_id: int) -> int:
+        updated = Comment.objects.filter(pk=comment_id, is_hidden=False).update(
+            upvotes=F("upvotes") + 1
+        )
+        if not updated:
+            raise NotFoundProblemError(f"Comment {comment_id} was not found.")
+        return Comment.objects.values_list("upvotes", flat=True).get(pk=comment_id)
+
+    @staticmethod
+    def moderate_comment(comment: Comment, action: str) -> Comment:
+        act = str(action or "").strip().lower()
+        if act == "resolve":
+            comment.is_resolved = not comment.is_resolved
+            comment.save(update_fields=["is_resolved"])
+        elif act == "pin":
+            comment.is_pinned = not comment.is_pinned
+            comment.save(update_fields=["is_pinned"])
+        elif act == "hide":
+            comment.is_hidden = not comment.is_hidden
+            comment.save(update_fields=["is_hidden"])
+        else:
+            raise ValidationProblemError(
+                "Invalid moderation action. Allowed: resolve, pin, hide."
+            )
+        return comment
+
+    @staticmethod
+    def serialize_comments(
+        session: LectureSession, viewer_is_lecturer: bool = False
+    ) -> list[dict]:
+        qs = session.comments.prefetch_related("replies")
+        if not viewer_is_lecturer:
+            qs = qs.filter(is_hidden=False)
+        items = []
+        mode_badge = "LIVE" if session.is_active() else "OFFLINE"
+        for c in qs:
+            items.append(
+                {
+                    "id": c.id,
+                    "category": c.category,
+                    "body": c.body,
+                    "author_display": c.visible_author(for_lecturer=viewer_is_lecturer),
+                    "is_anonymous_to_peers": c.is_anonymous_to_peers,
+                    "is_pinned": c.is_pinned,
+                    "is_resolved": c.is_resolved,
+                    "is_hidden": c.is_hidden,
+                    "upvotes": c.upvotes,
+                    "session_mode": mode_badge,
+                    "created_at": c.created_at.isoformat(),
+                    "replies": [
+                        {
+                            "id": r.id,
+                            "author_role": r.author_role,
+                            "author_display": r.visible_author(
+                                for_lecturer=viewer_is_lecturer
+                            ),
+                            "body": r.body,
+                            "created_at": r.created_at.isoformat(),
+                        }
+                        for r in c.replies.all()
+                    ],
+                }
+            )
+        return items
+
+    @classmethod
+    def launch_poll(
+        cls,
+        session: LectureSession,
+        preset_type: str = Poll.PresetType.CUSTOM,
+        question: str = "",
+        options: list[str] | None = None,
+    ) -> Poll:
+        ptype = str(preset_type or Poll.PresetType.CUSTOM).strip().upper()
+        if ptype in POLL_PRESETS:
+            default_q, default_opts = POLL_PRESETS[ptype]
+            final_question = str(question or "").strip() or default_q
+            raw_opts = list(options) if options else default_opts
+        elif ptype == Poll.PresetType.CUSTOM:
+            final_question = str(question or "").strip()
+            raw_opts = list(options or [])
+        else:
+            raise ValidationProblemError(f"Unsupported poll preset '{preset_type}'.")
+
+        cleaned_opts = [str(o).strip() for o in raw_opts if str(o).strip()]
+        if not final_question:
+            raise ValidationProblemError("Poll question cannot be empty.")
+        if not (2 <= len(cleaned_opts) <= 5):
+            raise ValidationProblemError(
+                "Survey polls must have between 2 and 5 non-empty options."
+            )
+
+        with transaction.atomic():
+            session.polls.filter(is_active=True).update(
+                is_active=False, closed_at=timezone.now()
+            )
+            poll = Poll.objects.create(
+                session=session,
+                question=final_question,
+                preset_type=ptype,
+                is_active=True,
+            )
+            PollOption.objects.bulk_create(
+                [PollOption(poll=poll, label=label) for label in cleaned_opts]
+            )
+        return poll
+
+    @staticmethod
+    def close_poll(poll: Poll) -> Poll:
+        if poll.is_active:
+            poll.is_active = False
+            poll.closed_at = timezone.now()
+            poll.save(update_fields=["is_active", "closed_at"])
+        return poll
+
+    @classmethod
+    def serialize_poll(
+        cls, poll: Poll, viewer_is_lecturer: bool = False, student_id: str = ""
+    ) -> dict:
+        sid = str(student_id or "").strip()
+        has_voted = bool(
+            sid and PollVote.objects.filter(poll=poll, student_id=sid).exists()
+        )
+        results_visible = viewer_is_lecturer or (not poll.is_active) or has_voted
+        options_qs = list(poll.options.all())
+        total = sum(o.vote_count for o in options_qs)
+
+        serialized_opts = []
+        for opt in options_qs:
+            if results_visible:
+                pct = round((opt.vote_count / total) * 100.0, 1) if total > 0 else 0.0
+                serialized_opts.append(
+                    {
+                        "id": opt.id,
+                        "label": opt.label,
+                        "vote_count": opt.vote_count,
+                        "percentage": pct,
+                    }
+                )
+            else:
+                serialized_opts.append(
+                    {
+                        "id": opt.id,
+                        "label": opt.label,
+                        "vote_count": None,
+                        "percentage": None,
+                    }
+                )
+
+        return {
+            "id": poll.id,
+            "question": poll.question,
+            "preset_type": poll.preset_type,
+            "is_active": poll.is_active,
+            "has_voted": has_voted,
+            "results_visible": results_visible,
+            "total_votes": total if results_visible else None,
+            "created_at": poll.created_at.isoformat(),
+            "closed_at": poll.closed_at.isoformat() if poll.closed_at else None,
+            "options": serialized_opts,
+        }
+
+    @classmethod
+    def cast_vote(cls, poll: Poll, option_id: int, student_id: str) -> dict:
+        sid = str(student_id or "").strip()
+        if not sid:
+            raise ValidationProblemError("Student ID is required to vote.")
+        if not poll.is_active:
+            raise PollClosedError("This poll has already been closed.")
+        option = PollOption.objects.filter(pk=option_id, poll=poll).first()
+        if option is None:
+            raise NotFoundProblemError(
+                f"Option {option_id} does not belong to poll {poll.id}."
+            )
+
+        try:
+            with transaction.atomic():
+                PollVote.objects.create(poll=poll, option=option, student_id=sid)
+                PollOption.objects.filter(pk=option.pk).update(
+                    vote_count=F("vote_count") + 1
+                )
+        except IntegrityError as exc:
+            raise DuplicateVoteError(
+                f"Student {sid} has already voted in this poll."
+            ) from exc
+
+        poll.refresh_from_db()
+        return cls.serialize_poll(poll, viewer_is_lecturer=False, student_id=sid)

@@ -27,19 +27,19 @@ All backend dependencies, database engines, computer-vision libraries, and tests
 | **QR Generation** | **`qrcode` (Python)** | `qrcode 8.2` | Server-side SVG QR rendering (`<svg>`) rotated every 15 seconds with zero temporary image files on disk. |
 | **Spreadsheet I/O** | **Python `csv` + `openpyxl`** | stdlib + `openpyxl 3.1.5` | Ingests `.csv` / `.xlsx` teacher course rosters (`Student ID`, `Full Name`) and generates UTF-8-BOM CSVs and formatted `.xlsx` sheets (per-lecture and full-course matrix). |
 
-### 2.2 Newly Selected Tools for CV, AI & GitHub Inspection (Pending Pre-Implementation Container Spikes)
-| Layer | Tool / Library | Target Role | Privacy / Failure / Design Notes |
+### 2.2 CV, AI & GitHub Inspection Tools (Verified SDK & Container Spikes)
+| Layer | Tool / Library | Measured Container Version | Target Role & Verification Status |
 | :--- | :--- | :--- | :--- |
-| **Lecture-Hall Headcount (CV)** | **`opencv-python-headless` + `onnxruntime` (`YOLOv8n` / `YOLO11n` ONNX)** | Part 1 Photo Headcount | Local CPU `person` class detection on a single uploaded classroom photo. Avoids heavyweight PyTorch (~2 GB image bloat) and keeps student faces off external cloud APIs. **Uploaded photo bytes are processed in memory and discarded immediately after counting; only the integer count is saved.** *(Status: Pending Container Spike Verification against sample classroom photo.)* |
-| **AI Media & Grading Engine** | **Google Gemini API (`google-genai`, `gemini-2.5-flash`)** | Part 5 Lecture Summary & Part 6 Homework Peer Review | **Exclusive AI provider — zero local/deterministic mock fallback.** Part 5 processes `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` audio/video uploads into structured 4-section draft summaries. Part 6 runs batch comparative evaluation across all submissions, outputting a `0–100` numeric score, focused qualitative feedback, and anonymized peer context. Requires `GEMINI_API_KEY`; transient errors surface retryable Problem Details rather than fake summaries. *(Status: Pending Container Spike Verification.)* |
-| **GitHub Repo Inspection** | **GitHub REST API / Shallow Fetch (`httpx` + zipball/blob or `git clone --depth 1`)** | Part 6 GitHub Submission Input | Reads student-submitted public GitHub repository URLs safely (file-count/size/extension allowlists, binary skipping, request timeout caps) before batch analysis. *(Status: Pending Container Spike Verification.)* |
+| **Lecture-Hall Headcount (CV)** | **`opencv-python-headless` + `onnxruntime` + `numpy` (`YOLOv8n` ONNX)** | `opencv-python-headless 5.0.0`, `onnxruntime 1.32.0`, `numpy 2.5.4` | Local CPU `person` class detection on a single uploaded classroom photo. Avoids heavyweight PyTorch (~2 GB image bloat) and keeps student faces off external cloud APIs. **Uploaded photo bytes are decoded in RAM and discarded immediately after counting; only the integer count persists.** *(Status: **Verified** in `python:3.12-slim` against real assignment lecture-hall photo.)* |
+| **AI Media & Grading Engine** | **Google Gemini API (`google-genai`, `pydantic`, `gemini-3.5-flash-lite`)** | `google-genai 3.3.0`, `pydantic 2.14.3` | **Exclusive AI provider — zero local/deterministic mock fallback.** Migrated from deprecated `gemini-2.5-flash` (which faces Google deprecation/rerouting) to **`gemini-3.5-flash-lite`**. Part 5 processes `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` audio/video uploads into structured 4-section draft summaries. Part 6 runs batch comparative evaluation outputting a `0–100` numeric score, qualitative feedback, and anonymized peer context. *(Status: **SDK & Structured JSON Schemas Verified** in container; live `GEMINI_API_KEY` latency spike pending key setup in `.env`.)* |
+| **GitHub Repo Inspection** | **GitHub REST API (`httpx`)** | `httpx 0.28.1` | Reads student-submitted public GitHub repository URLs safely (`default_branch` resolution, extension allowlists, vendor skipping, `150 KB` byte cap, RFC 9457 `404` mapping). *(Status: **Verified** in `python:3.12-slim`.)* |
 
 ---
 
 ## 3. Real-Life Docker Container Verification Spikes
 
 ### 3.1 Executed Benchmark Results (Verified)
-The following real-life benchmarks were executed inside isolated `python:3.12-slim` and `postgres:16.15` Docker containers connected over a Docker bridge network:
+The following real-life benchmarks were executed inside isolated `python:3.12-slim` and `postgres:16.15` Docker containers:
 
 1. **In-Container Core Application Spike (`python:3.12-slim`):**
    - Installed environment: `Django 5.2.19`, `psycopg 3.3.8`, `qrcode 8.2`, `openpyxl 3.1.5`, `gunicorn 27.0.0`, `whitenoise 6.12.0`.
@@ -60,11 +60,21 @@ The following real-life benchmarks were executed inside isolated `python:3.12-sl
    - Integrity Outcome: **`Results -> 201 Created: 50 | 409 Conflict: 20 | Total DB rows: 50`**
    - Verdict: PostgreSQL `UNIQUE` constraints and atomic transaction handling eliminate double-marking and double-voting under realistic lecture-hall burst loads.
 
-### 3.2 Scheduled Container Spikes (Before Feature Implementation — To-Do #10)
-The three tools added during our finalized feature specification have clear acceptance criteria and will be benchmarked inside `python:3.12-slim` before wiring into production views:
-1. **CV Photo Headcount Spike (`opencv-python-headless` + `onnxruntime` + `YOLOv8n`/`YOLO11n` ONNX):** Measure cold-start model load time, Docker image size delta, CPU inference latency (`target < 5s`), and person-count accuracy on the assignment's lecture-hall reference photo (non-trivial seated classroom behind desks/laptops).
-2. **Gemini API (`gemini-2.5-flash`) Structured Output & Media Spike:** Verify JSON schema adherence, `.mp4`/`.m4a`/`.vtt` summarization turnaround, and multi-submission batch homework prompt sizing with `0–100` scoring.
-3. **GitHub Public Repo Reader Spike:** Verify safe repository tree fetch, size truncation (`target <= 150 KB` source context per repo), and private/404/rate-limit error handling.
+3. **Phase A Container Spike (`python:3.12-slim` — CV Photo Headcount, GitHub Repo Reader & Gemini SDK):**
+   - Installed environment: `opencv-python-headless 5.0.0`, `onnxruntime 1.32.0`, `numpy 2.5.4`, `httpx 0.28.1`, `google-genai 3.3.0`, `pydantic 2.14.3`.
+   - **Spike 5 (Photo Headcount on Ex2 Assignment Lecture-Hall Photo — `2000x1500`, `322582` bytes):**
+     - `Model URL: https://huggingface.co/Kalray/yolov8/resolve/main/yolov8n.onnx` | `Model size: 12.24 MB` | `I/O shapes: input=[1, 3, 640, 640], output=[1, 84, 8400]`
+     - **`Cold load time: 21.25 ms`** | **`Warm CPU infer: 50.39 ms avg over 5 runs`** (`[62.33, 51.79, 44.04, 44.33, 49.48]`)
+     - **`Person count (conf=0.25, nms=0.45): 15`** | **`Person count (conf=0.15, nms=0.45): 20`** *(captures partially occluded students seated behind desks/laptops)* | `Temp files created: []`
+     - Verdict: Sub-`100 ms` total CPU execution with zero temporary files cleanly satisfies `< 5 s` UX and strict image-purge privacy.
+   - **Spike 6 (GitHub Public Repo Reader — `httpx` + GitHub REST API):**
+     - Dynamic `default_branch` inspection on public repository **`pallets/markupsafe` (`branch=main`)**: **`27` allowed blobs discovered and fetched (`50900 bytes` within `150 KB` cap) in `8574.53 ms`** via sequential per-file raw fetches; missing/private repository checks (`YTz03/Smart-Class` probe + `nonexistent-repo-404-test`) mapped `HTTP 404` cleanly to RFC 9457 `GITHUB_REPO_NOT_FOUND`.
+     - Architectural Takeaway: Switching production `GitHubRepoService` from per-file raw requests to a single `GET /repos/{owner}/{repo}/zipball/{default_branch}` download eliminates `N`-file HTTP latency and preserves unauthenticated GitHub rate limits.
+   - **Spike 7 (Google Gemini SDK `google-genai` & Pydantic Constraints):**
+     - Verified `SessionSummaryDraftSchema` keys (`['executive_summary', 'key_concepts', 'topic_timeline', 'action_items']`), `StudentSubmissionReviewSchema.score` integer constraints (`minimum: 0`, `maximum: 100`), `genai.Client` JSON config serialization, and fail-fast RFC 9457 `503 GEMINI_UNAVAILABLE` output *(live API round-trip skipped because `GEMINI_API_KEY` was unset in the ephemeral container env)*.
+
+### 3.2 Remaining Live-Credential Check (Phase B Setup)
+Once `GEMINI_API_KEY` is supplied in `.env` during Phase B implementation, run one live smoke test against `gemini-3.5-flash-lite` verifying `.mp4`/`.vtt` summarization latency and multi-submission `0–100` cohort grading.
 
 ---
 
@@ -73,7 +83,7 @@ The three tools added during our finalized feature specification have clear acce
 | :--- | :--- |
 | **SQLite in Production / Compose** | Fails concurrent classroom bursts (`database is locked`) and differs semantically from Cloud SQL PostgreSQL. |
 | **Local PyTorch + Ultralytics Runtime** | Adds ~2+ GB of heavy ML dependencies inside the container; ONNX Runtime + OpenCV achieves identical YOLO inference with ~10x smaller image footprint. |
-| **Deterministic / Mock AI Fallback** | Explicitly excluded in final specification; Gemini API (`gemini-2.5-flash`) is the single authoritative AI engine for Parts 5 & 6. |
+| **Deterministic / Mock AI Fallback** | Explicitly excluded in final specification; Gemini API (`gemini-3.5-flash-lite`) is the single authoritative AI engine for Parts 5 & 6. |
 | **Moodle / Zoom / "מידע אישי" Integrations** | Explicitly forbidden by Ex2 specification; Smart Class operates standalone with manual/file inputs. |
 | **GPS / Geolocation Check-In** | Unreliable indoors across lecture-hall floors/concrete walls; replaced with projector 15s HMAC QR + 4-digit PIN + signed device cookie + photo headcount audit. |
 | **SPA Build Pipelines (React/Vite/Next.js)** | Unnecessary dual-build complexity for a 10-day OOP/OOD KISS web deliverable. |

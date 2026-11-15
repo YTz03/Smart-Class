@@ -1,0 +1,107 @@
+{% extends "classroom/base.html" %}
+{% block title %}My Courses — Smart Class{% endblock %}
+{% block content %}
+<div class="sc-section-header d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+  <div>
+    <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.05em;">Faculty Workspace</div>
+    <h1 class="h3 fw-bold mb-0">My Courses</h1>
+  </div>
+  <div class="d-flex align-items-center gap-2">
+    <span class="sc-pill sc-pill-indigo"><i class="bi bi-collection me-1"></i>{{ courses|length }} Course{{ courses|length|pluralize }}</span>
+    <span class="sc-pill sc-pill-neutral"><i class="bi bi-person-badge me-1"></i>{{ user.username }}</span>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-4">
+    <div class="card p-4 position-sticky" style="top: 5.25rem;">
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <span class="sc-pill sc-pill-indigo"><i class="bi bi-plus-circle"></i> New</span>
+        <h2 class="h5 fw-bold mb-0">Create New Course</h2>
+      </div>
+      {% if course_error %}
+      <div class="alert alert-danger py-2 px-3 small mb-3" role="alert">
+        <i class="bi bi-exclamation-triangle me-1"></i>{{ course_error }}
+      </div>
+      {% endif %}
+      <form method="post">
+        {% csrf_token %}
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Course Code</label>
+          <input type="text" name="code" value="{{ form_values.code }}" class="form-control font-mono text-uppercase" placeholder="e.g. SE201" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Course Title</label>
+          <input type="text" name="title" value="{{ form_values.title }}" class="form-control" dir="auto" placeholder="Software Architecture &amp; Design" required>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Semester</label>
+          <input type="text" name="semester" value="{{ form_values.semester|default:'2026-A' }}" class="form-control" required>
+        </div>
+        <button type="submit" class="btn btn-primary w-100">
+          <i class="bi bi-plus-lg me-1"></i>Create Course
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    <div class="row g-3">
+      {% for course in courses %}
+      <div class="col-md-6">
+        <div class="card sc-card-hover p-4 h-100 d-flex flex-column">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <span class="sc-pill sc-pill-indigo font-mono fs-6">{{ course.code }}</span>
+            <span class="sc-pill sc-pill-neutral"><i class="bi bi-calendar3 me-1"></i>{{ course.semester }}</span>
+          </div>
+          <h3 class="h5 fw-bold mb-3" dir="auto">{{ course.title }}</h3>
+
+          <div class="row g-2 mb-3">
+            <div class="col-4">
+              <div class="sc-kpi">
+                <div class="sc-kpi-label">Roster</div>
+                <div class="sc-kpi-value h5 mb-0 text-dark">{{ course.roster_count }}</div>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="sc-kpi">
+                <div class="sc-kpi-label">Sessions</div>
+                <div class="sc-kpi-value h5 mb-0 text-primary">{{ course.sessions.count }}</div>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="sc-kpi">
+                <div class="sc-kpi-label">HW</div>
+                <div class="sc-kpi-value h5 mb-0 text-success">{{ course.assignments.count }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="d-flex gap-2 mt-auto">
+            <a href="{% url 'course_detail' course.id %}" class="btn btn-outline-primary flex-grow-1">
+              Manage Course &amp; Roster <i class="bi bi-arrow-right ms-1"></i>
+            </a>
+            <form method="post" action="{% url 'delete_course' course.id %}" onsubmit="return confirm('Delete course {{ course.code }} ({{ course.semester }}) and all its sessions and roster?');">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-outline-danger" title="Delete course">
+                <i class="bi bi-trash"></i>
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+      {% empty %}
+      <div class="col-12">
+        <div class="card p-5 text-center border-dashed">
+          <div class="mx-auto mb-3 rounded-circle d-flex align-items-center justify-content-center" style="width: 56px; height: 56px; background: var(--sc-info-soft); color: var(--sc-info);">
+            <i class="bi bi-journal-plus fs-3"></i>
+          </div>
+          <h3 class="h5 fw-bold mb-1">No courses yet</h3>
+          <p class="text-muted small mb-0">Create your first course on the left to upload a student roster and launch a lecture session.</p>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

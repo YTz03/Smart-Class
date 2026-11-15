@@ -1,0 +1,157 @@
+{% extends "classroom/base.html" %}
+{% block title %}Smart Class — Join Lecture or Teach{% endblock %}
+{% block content %}
+<!-- Hero Banner -->
+<section class="sc-hero p-4 p-lg-5 mb-4">
+  <div class="row align-items-center g-4">
+    <div class="col-lg-8">
+      <div class="d-inline-flex align-items-center gap-2 px-3 py-1 rounded-pill bg-white bg-opacity-10 border border-white border-opacity-15 small mb-3">
+        <i class="bi bi-stars text-info"></i>
+        <span>Academic Classroom Operations Platform</span>
+      </div>
+      <h1 class="display-6 fw-bold mb-2" style="letter-spacing: -0.025em;">
+        Seamless Lecture Check-In, Real-Time Pulse &amp; AI Grading
+      </h1>
+      <p class="text-white text-opacity-75 mb-0 lead fs-6">
+        One unified cockpit for rotating 15-second QR attendance, privacy-safe photo headcount auditing, bilingual Q&amp;A, live polls, lecture summaries, and cohort homework evaluation.
+      </p>
+    </div>
+    <div class="col-lg-4">
+      <div class="bg-white bg-opacity-10 border border-white border-opacity-15 rounded-4 p-3">
+        <div class="row g-2 text-center small">
+          <div class="col-6">
+            <div class="p-2 rounded-3 bg-dark bg-opacity-25">
+              <i class="bi bi-qr-code-scan text-info fs-5 d-block mb-1"></i>
+              <span class="fw-semibold">15s QR + PIN</span>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="p-2 rounded-3 bg-dark bg-opacity-25">
+              <i class="bi bi-camera text-success fs-5 d-block mb-1"></i>
+              <span class="fw-semibold">YOLOv8n Audit</span>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="p-2 rounded-3 bg-dark bg-opacity-25">
+              <i class="bi bi-chat-dots text-warning fs-5 d-block mb-1"></i>
+              <span class="fw-semibold">Live Q&amp;A + Polls</span>
+            </div>
+          </div>
+          <div class="col-6">
+            <div class="p-2 rounded-3 bg-dark bg-opacity-25">
+              <i class="bi bi-cpu text-primary fs-5 d-block mb-1" style="color: #a5b4fc !important;"></i>
+              <span class="fw-semibold">Gemini 3.5 AI</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Dual Portal Split -->
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="card sc-card-hover p-4 h-100 d-flex flex-column">
+      <div class="d-flex align-items-center gap-3 mb-3">
+        <div class="rounded-3 d-flex align-items-center justify-content-center" style="width: 44px; height: 44px; background: var(--sc-primary-soft); color: var(--sc-primary);">
+          <i class="bi bi-mortarboard fs-4"></i>
+        </div>
+        <div>
+          <h2 class="h4 fw-bold mb-0">Student Classroom Access</h2>
+          <small class="text-muted">Zero password friction — join with your Student ID</small>
+        </div>
+      </div>
+      <p class="text-muted mb-3">
+        Enter the session code projected at the front of the lecture hall (or scan the classroom QR code) to check in, ask questions, vote in polls, and submit homework.
+      </p>
+
+      <form method="post" class="row g-2 mb-3">
+        {% csrf_token %}
+        <div class="col-sm-8">
+          <div class="input-group input-group-lg">
+            <span class="input-group-text bg-white text-muted"><i class="bi bi-hash"></i></span>
+            <input type="text" name="session_code" value="{{ entered_code }}" class="form-control font-mono text-uppercase" placeholder="Enter session code" autocomplete="off" required>
+          </div>
+        </div>
+        <div class="col-sm-4 d-grid">
+          <button type="submit" class="btn btn-primary btn-lg">
+            Join <i class="bi bi-arrow-right ms-1"></i>
+          </button>
+        </div>
+      </form>
+
+      {% if join_error %}
+      <div class="alert alert-danger py-2 px-3 small mb-3" role="alert">
+        <i class="bi bi-exclamation-circle me-1"></i>{{ join_error }}
+      </div>
+      {% endif %}
+
+      <div class="mt-auto p-3 rounded-3 bg-light border small text-muted d-flex align-items-start gap-2">
+        <i class="bi bi-qr-code-scan text-primary fs-5 mt-1"></i>
+        <div>
+          <div class="fw-semibold text-dark">Access by code or QR only</div>
+          <div>Ask your lecturer for the live session code shown on the projector screen, or scan the QR code to open your lecture directly.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card sc-card-hover p-4 h-100 d-flex flex-column">
+      <div class="d-flex align-items-center gap-3 mb-3">
+        <div class="rounded-3 d-flex align-items-center justify-content-center" style="width: 44px; height: 44px; background: var(--sc-success-soft); color: var(--sc-success);">
+          <i class="bi bi-speedometer2 fs-4"></i>
+        </div>
+        <div>
+          <h2 class="h4 fw-bold mb-0">Lecturer Command Center</h2>
+          <small class="text-muted">Full course, attendance &amp; grading operations</small>
+        </div>
+      </div>
+      <p class="text-muted mb-3">
+        Sign in to upload course rosters, run rotating QR + photo headcount attendance, export matrices, moderate Q&amp;A, launch polls, and grade homework with Gemini 3.5 Flash-Lite.
+      </p>
+
+      <div class="row g-2 mb-4 small">
+        <div class="col-sm-6">
+          <div class="p-3 rounded-3 bg-light border d-flex align-items-center gap-2">
+            <i class="bi bi-file-earmark-spreadsheet text-success fs-5"></i>
+            <span>CSV &amp; XLSX Roster + Exports</span>
+          </div>
+        </div>
+        <div class="col-sm-6">
+          <div class="p-3 rounded-3 bg-light border d-flex align-items-center gap-2">
+            <i class="bi bi-display text-primary fs-5"></i>
+            <span>Live Classroom Projector UI</span>
+          </div>
+        </div>
+        <div class="col-sm-6">
+          <div class="p-3 rounded-3 bg-light border d-flex align-items-center gap-2">
+            <i class="bi bi-journal-richtext text-info fs-5"></i>
+            <span>Draft-Gated Lecture Summaries</span>
+          </div>
+        </div>
+        <div class="col-sm-6">
+          <div class="p-3 rounded-3 bg-light border d-flex align-items-center gap-2">
+            <i class="bi bi-git text-dark fs-5"></i>
+            <span>GitHub Batch 0–100 Grading</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-auto pt-2">
+        {% if user.is_authenticated %}
+          <a href="{% url 'lecturer_dashboard' %}" class="btn btn-success btn-lg px-4">
+            <i class="bi bi-grid-1x2 me-2"></i>Go to My Courses
+          </a>
+        {% else %}
+          <a href="{% url 'login' %}" class="btn btn-dark btn-lg px-4">
+            <i class="bi bi-box-arrow-in-right me-2"></i>Lecturer Login
+          </a>
+          <span class="small text-muted"><i class="bi bi-shield-lock me-1"></i>Teacher accounts are provisioned manually.</span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

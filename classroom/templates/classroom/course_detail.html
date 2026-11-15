@@ -1,0 +1,482 @@
+{% extends "classroom/base.html" %}
+{% block title %}{{ course.code }} — Smart Class{% endblock %}
+{% block content %}
+<div class="sc-section-header d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <a href="{% url 'lecturer_dashboard' %}" class="text-decoration-none small text-muted">
+        <i class="bi bi-arrow-left me-1"></i>My Courses
+      </a>
+      <span class="text-muted small">/</span>
+      <span class="sc-pill sc-pill-indigo font-mono">{{ course.code }}</span>
+      <span class="sc-pill sc-pill-neutral">{{ course.semester }}</span>
+    </div>
+    <h1 class="h3 fw-bold mb-1" dir="auto">{{ course.code }} — {{ course.title }}</h1>
+    <p class="text-muted small mb-0">
+      Enrolled Students: <strong id="roster-total" class="text-dark">{{ course.roster_count }}</strong>
+      <span class="mx-2">&middot;</span>
+      Lecture Sessions: <strong class="text-dark">{{ sessions|length }}</strong>
+      <span class="mx-2">&middot;</span>
+      Homework Assignments: <strong class="text-dark">{{ assignments|length }}</strong>
+    </p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="/api/v1/courses/{{ course.id }}/export-matrix/csv/" class="btn btn-outline-secondary">
+      <i class="bi bi-filetype-csv me-1"></i>Export Matrix (CSV)
+    </a>
+    <a href="/api/v1/courses/{{ course.id }}/export-matrix/xlsx/" class="btn btn-success">
+      <i class="bi bi-file-earmark-excel me-1"></i>Export Matrix (XLSX)
+    </a>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="card p-4 mb-4">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div class="d-flex align-items-center gap-2">
+          <span class="sc-pill sc-pill-indigo">Step 1</span>
+          <h2 class="h5 fw-bold mb-0">Course Roster Management</h2>
+        </div>
+        <button type="button" id="clear-roster-btn" class="btn btn-sm btn-outline-danger">
+          <i class="bi bi-trash3 me-1"></i>Clear Roster
+        </button>
+      </div>
+
+      <!-- Manual Student Entry -->
+      <div class="p-3 rounded-3 bg-light border mb-3">
+        <div class="small fw-bold text-dark mb-2">
+          <i class="bi bi-person-plus text-primary me-1"></i>Add Student Manually
+        </div>
+        <form id="manual-add-form" class="row g-2 align-items-center">
+          <div class="col-sm-4">
+            <input type="text" id="manual-sid" class="form-control form-control-sm font-mono" placeholder="Student ID *" required>
+          </div>
+          <div class="col-sm-5">
+            <input type="text" id="manual-name" class="form-control form-control-sm" dir="auto" placeholder="Full Name *" required>
+          </div>
+          <div class="col-sm-3 d-grid">
+            <button type="submit" class="btn btn-sm btn-primary">
+              <i class="bi bi-plus-lg me-1"></i>Add
+            </button>
+          </div>
+          <div class="col-12">
+            <input type="email" id="manual-email" class="form-control form-control-sm" placeholder="Email (optional)">
+          </div>
+        </form>
+      </div>
+
+      <!-- Optional Excel/CSV Bulk Import -->
+      <div class="p-3 rounded-3 border mb-3">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-2">
+          <span class="small fw-semibold text-muted"><i class="bi bi-file-earmark-spreadsheet text-success me-1"></i>Or Bulk Import (.csv / .xlsx)</span>
+          <span class="small text-muted">Columns: <code>Student ID</code>, <code>Full Name</code></span>
+        </div>
+        <form id="roster-upload-form" class="d-flex gap-2">
+          <input type="file" id="roster-file" accept=".csv,.xlsx" class="form-control form-control-sm" required>
+          <button type="submit" class="btn btn-sm btn-outline-dark text-nowrap">
+            <i class="bi bi-upload me-1"></i>Import
+          </button>
+        </form>
+      </div>
+
+      <div id="roster-msg" class="small mb-2"></div>
+
+      <!-- Search & Live Editable Table -->
+      <div class="input-group input-group-sm mb-2">
+        <span class="input-group-text bg-white text-muted"><i class="bi bi-search"></i></span>
+        <input type="search" id="roster-search" class="form-control" placeholder="Search current roster by ID, name, or email...">
+      </div>
+
+      <div class="table-responsive sc-scroll border rounded-3" style="max-height: 360px;">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Student ID</th>
+              <th>Full Name &amp; Email</th>
+              <th>Source</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="roster-tbody">
+            {% for r in roster %}
+            <tr>
+              <td class="font-mono small">{{ r.student_id }}</td>
+              <td dir="auto" class="fw-medium">{{ r.full_name }}{% if r.email %}<div class="small text-muted fw-normal">{{ r.email }}</div>{% endif %}</td>
+              <td><span class="sc-pill sc-pill-neutral">{{ r.added_via }}</span></td>
+              <td class="text-end text-nowrap small text-muted">Loading...</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="4" class="text-muted text-center py-4">No enrolled students yet. Add one manually above or import a file.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card p-4">
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <span class="sc-pill sc-pill-neutral">Step 2</span>
+        <h2 class="h5 fw-bold mb-0">Create Homework Assignment</h2>
+      </div>
+      <form method="post" action="{% url 'create_homework' course.id %}" enctype="multipart/form-data">
+        {% csrf_token %}
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Title</label>
+          <input type="text" name="title" class="form-control" dir="auto" placeholder="Assignment Title (e.g. Ex2 Design)" required>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Assignment Document <span class="text-muted fw-normal">(PDF, PowerPoint, Word, TXT/MD)</span></label>
+          <input type="file" name="assignment_file" accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md" class="form-control form-control-sm">
+          <div class="form-text">Upload the assignment brief or slide deck (max 20 MB), or type instructions below.</div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Prompt &amp; Rubric <span class="text-muted fw-normal">(Optional if document attached)</span></label>
+          <textarea name="prompt" rows="3" class="form-control" dir="auto" placeholder="Assignment prompt, instructions, or grading rubric..."></textarea>
+        </div>
+        <button type="submit" class="btn btn-dark w-100">
+          <i class="bi bi-plus-square me-1"></i>Create Assignment
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card p-4 mb-4">
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <span class="sc-pill sc-pill-success">Step 3</span>
+        <h2 class="h5 fw-bold mb-0">Launch Lecture Session</h2>
+      </div>
+      <form method="post" action="{% url 'create_session' course.id %}" class="row g-2 align-items-end">
+        {% csrf_token %}
+        <div class="col-md-7">
+          <label class="form-label small fw-semibold">Lecture Title</label>
+          <input type="text" name="title" class="form-control" dir="auto" placeholder="Lecture Title (e.g. Lecture 05 — UML & Concurrency)" required>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-semibold">Late Cutoff (min)</label>
+          <input type="number" name="late_cutoff_minutes" class="form-control" value="15" min="0" title="Late cutoff (minutes)">
+        </div>
+        <div class="col-md-2 d-grid">
+          <button type="submit" class="btn btn-success">
+            <i class="bi bi-play-fill me-1"></i>Start
+          </button>
+        </div>
+      </form>
+
+      <div class="d-flex justify-content-between align-items-center mt-4 mb-2">
+        <h3 class="h6 text-uppercase text-muted fw-bold mb-0" style="letter-spacing: 0.05em;">Course Lecture Sessions</h3>
+      </div>
+      <div class="vstack gap-2">
+        {% for s in sessions %}
+        <div class="border rounded-3 p-3 bg-light bg-opacity-50 d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <div>
+            <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+              <strong dir="auto">{{ s.title }}</strong>
+              <span class="sc-pill sc-pill-neutral font-mono">{{ s.session_code }}</span>
+              {% if s.is_active %}
+                <span class="badge-live" style="font-size: 0.72rem;">LIVE</span>
+              {% else %}
+                <span class="badge-offline" style="font-size: 0.72rem;">OFFLINE</span>
+              {% endif %}
+            </div>
+            <div class="small text-muted d-flex flex-wrap gap-3">
+              <span><i class="bi bi-calendar3 me-1"></i>{{ s.session_date }}</span>
+              <span><i class="bi bi-person-check me-1"></i>Checked-In: <strong>{{ s.checked_in_count }}</strong></span>
+              <span><i class="bi bi-camera me-1"></i>Photo Headcount: <strong>{{ s.effective_headcount|default:"-" }}</strong></span>
+            </div>
+          </div>
+          <div class="d-flex gap-2">
+            <a href="{% url 'projector' s.session_code %}" target="_blank" class="btn btn-sm btn-outline-dark">
+              <i class="bi bi-display me-1"></i>Projector
+            </a>
+            <a href="{% url 'lecturer_session' s.session_code %}" class="btn btn-sm btn-primary">
+              <i class="bi bi-sliders me-1"></i>Manage
+            </a>
+          </div>
+        </div>
+        {% empty %}
+        <div class="text-muted small py-3 text-center border rounded-3">No sessions launched yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card p-4">
+      <h2 class="h5 fw-bold mb-3">Course Homework Assignments</h2>
+      <div class="list-group">
+        {% for hw in assignments %}
+        <a href="{% url 'lecturer_homework' hw.id %}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-3">
+          <div>
+            <div class="fw-bold d-flex align-items-center flex-wrap gap-2" dir="auto">
+              <span>{{ hw.title }}</span>
+              {% if hw.has_attachment %}
+                <span class="sc-pill sc-pill-info small"><i class="bi bi-paperclip me-1"></i>{{ hw.attachment_name }}</span>
+              {% endif %}
+            </div>
+            <small class="text-muted"><i class="bi bi-inbox me-1"></i>{{ hw.submissions.count }} submissions</small>
+          </div>
+          <div class="d-flex align-items-center gap-2">
+            {% if hw.analysis_status == "COMPLETED" %}
+              <span class="sc-pill sc-pill-success">{{ hw.analysis_status }}</span>
+            {% elif hw.analysis_status == "FAILED" %}
+              <span class="sc-pill sc-pill-danger">{{ hw.analysis_status }}</span>
+            {% else %}
+              <span class="sc-pill sc-pill-info">{{ hw.analysis_status }}</span>
+            {% endif %}
+            <i class="bi bi-chevron-right text-muted"></i>
+          </div>
+        </a>
+        {% empty %}
+        <div class="text-muted small text-center py-3 border rounded-3">No assignments created yet.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const COURSE_ID = {{ course.id }};
+const rosterMsg = document.getElementById("roster-msg");
+const rosterTotalEl = document.getElementById("roster-total");
+const rosterTbody = document.getElementById("roster-tbody");
+const rosterSearch = document.getElementById("roster-search");
+let editingEntryId = null;
+
+function setRosterMessage(text, isError = false) {
+  rosterMsg.className = isError
+    ? "small mb-2 text-danger fw-semibold"
+    : "small mb-2 text-success fw-semibold";
+  rosterMsg.textContent = text;
+}
+
+function sourceLabel(via) {
+  if (via === "MANUAL_ENTRY") return "Manual";
+  if (via === "MANUAL_APPROVAL") return "Approved";
+  return "Upload";
+}
+
+function renderRosterRows(entries) {
+  if (!entries || entries.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.className = "text-muted text-center py-4";
+    td.textContent = rosterSearch.value.trim()
+      ? "No students match your search."
+      : "No enrolled students yet. Add one manually above or import a file.";
+    tr.appendChild(td);
+    rosterTbody.replaceChildren(tr);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  entries.forEach((entry) => {
+    const tr = document.createElement("tr");
+    if (editingEntryId === entry.id) {
+      const tdId = document.createElement("td");
+      const inId = document.createElement("input");
+      inId.type = "text";
+      inId.className = "form-control form-control-sm font-mono";
+      inId.value = entry.student_id;
+      tdId.appendChild(inId);
+
+      const tdName = document.createElement("td");
+      const inName = document.createElement("input");
+      inName.type = "text";
+      inName.dir = "auto";
+      inName.className = "form-control form-control-sm mb-1";
+      inName.value = entry.full_name;
+      const inEmail = document.createElement("input");
+      inEmail.type = "email";
+      inEmail.className = "form-control form-control-sm";
+      inEmail.placeholder = "Email (optional)";
+      inEmail.value = entry.email || "";
+      tdName.append(inName, inEmail);
+
+      const tdSrc = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = "sc-pill sc-pill-indigo";
+      pill.textContent = "Editing";
+      tdSrc.appendChild(pill);
+
+      const tdAct = document.createElement("td");
+      tdAct.className = "text-end text-nowrap";
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "btn btn-sm btn-success py-0 px-2 me-1";
+      saveBtn.textContent = "Save";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "btn btn-sm btn-outline-secondary py-0 px-2";
+      cancelBtn.textContent = "Cancel";
+
+      const doSave = async () => {
+        const res = await fetch(`/api/v1/courses/${COURSE_ID}/roster/${entry.id}/`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            student_id: inId.value.trim(),
+            full_name: inName.value.trim(),
+            email: inEmail.value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          editingEntryId = null;
+          rosterTotalEl.textContent = data.total;
+          setRosterMessage(`Updated ${data.entry.full_name} (${data.entry.student_id}).`);
+          loadRoster();
+        } else {
+          setRosterMessage(data.detail || "Failed to update student.", true);
+        }
+      };
+
+      saveBtn.onclick = doSave;
+      cancelBtn.onclick = () => {
+        editingEntryId = null;
+        loadRoster();
+      };
+      [inId, inName, inEmail].forEach((inp) => {
+        inp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            doSave();
+          } else if (ev.key === "Escape") {
+            editingEntryId = null;
+            loadRoster();
+          }
+        });
+      });
+      tdAct.append(saveBtn, cancelBtn);
+      tr.append(tdId, tdName, tdSrc, tdAct);
+    } else {
+      const tdId = document.createElement("td");
+      tdId.className = "font-mono small fw-semibold";
+      tdId.textContent = entry.student_id;
+
+      const tdName = document.createElement("td");
+      tdName.dir = "auto";
+      tdName.className = "fw-medium";
+      const nameDiv = document.createElement("div");
+      nameDiv.textContent = entry.full_name;
+      tdName.appendChild(nameDiv);
+      if (entry.email) {
+        const emDiv = document.createElement("div");
+        emDiv.className = "small text-muted fw-normal";
+        emDiv.textContent = entry.email;
+        tdName.appendChild(emDiv);
+      }
+
+      const tdSrc = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = entry.added_via === "MANUAL_ENTRY" ? "sc-pill sc-pill-indigo" : "sc-pill sc-pill-neutral";
+      pill.textContent = sourceLabel(entry.added_via);
+      tdSrc.appendChild(pill);
+
+      const tdAct = document.createElement("td");
+      tdAct.className = "text-end text-nowrap";
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-sm btn-outline-primary py-0 px-2 me-1";
+      editBtn.textContent = "Edit";
+      editBtn.onclick = () => {
+        editingEntryId = entry.id;
+        loadRoster();
+      };
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-sm btn-outline-danger py-0 px-2";
+      delBtn.textContent = "Remove";
+      delBtn.onclick = async () => {
+        const res = await fetch(`/api/v1/courses/${COURSE_ID}/roster/${entry.id}/`, { method: "DELETE" });
+        const data = await res.json();
+        if (res.ok) {
+          rosterTotalEl.textContent = data.total;
+          setRosterMessage(`Removed ${entry.full_name} (${entry.student_id}).`);
+          loadRoster();
+        } else {
+          setRosterMessage(data.detail || "Failed to remove student.", true);
+        }
+      };
+      tdAct.append(editBtn, delBtn);
+      tr.append(tdId, tdName, tdSrc, tdAct);
+    }
+    frag.appendChild(tr);
+  });
+  rosterTbody.replaceChildren(frag);
+}
+
+async function loadRoster() {
+  const q = encodeURIComponent(rosterSearch.value.trim());
+  const res = await fetch(`/api/v1/courses/${COURSE_ID}/roster/?q=${q}`);
+  if (!res.ok) return;
+  const data = await res.json();
+  rosterTotalEl.textContent = data.total;
+  renderRosterRows(data.entries);
+}
+
+document.getElementById("manual-add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const sidEl = document.getElementById("manual-sid");
+  const nameEl = document.getElementById("manual-name");
+  const emailEl = document.getElementById("manual-email");
+  const res = await fetch(`/api/v1/courses/${COURSE_ID}/roster/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      student_id: sidEl.value.trim(),
+      full_name: nameEl.value.trim(),
+      email: emailEl.value.trim(),
+    }),
+  });
+  const data = await res.json();
+  if (res.ok) {
+    sidEl.value = "";
+    nameEl.value = "";
+    emailEl.value = "";
+    rosterTotalEl.textContent = data.total;
+    setRosterMessage(`Added ${data.entry.full_name} (${data.entry.student_id}) to roster.`);
+    loadRoster();
+    sidEl.focus();
+  } else {
+    setRosterMessage(data.detail || "Failed to add student.", true);
+  }
+});
+
+document.getElementById("roster-upload-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fileInput = document.getElementById("roster-file");
+  const fd = new FormData();
+  fd.append("file", fileInput.files[0]);
+  const res = await fetch(`/api/v1/courses/${COURSE_ID}/roster/import/`, { method: "POST", body: fd });
+  const data = await res.json();
+  if (res.ok) {
+    fileInput.value = "";
+    rosterTotalEl.textContent = data.total;
+    setRosterMessage(`Imported ${data.imported}, Updated ${data.updated}. Total Enrolled: ${data.total}`);
+    loadRoster();
+  } else {
+    setRosterMessage(data.detail || "Roster import failed.", true);
+  }
+});
+
+document.getElementById("clear-roster-btn").addEventListener("click", async () => {
+  if (!confirm("Remove ALL students from this course roster?")) return;
+  const res = await fetch(`/api/v1/courses/${COURSE_ID}/roster/clear/`, { method: "POST" });
+  const data = await res.json();
+  if (res.ok) {
+    rosterTotalEl.textContent = data.total;
+    editingEntryId = null;
+    setRosterMessage(`Cleared ${data.deleted_count} student(s) from roster.`);
+    loadRoster();
+  } else {
+    setRosterMessage(data.detail || "Failed to clear roster.", true);
+  }
+});
+
+rosterSearch.addEventListener("input", loadRoster);
+loadRoster();
+</script>
+{% endblock %}

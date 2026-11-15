@@ -13,7 +13,7 @@
 | :--- | :--- | :--- |
 | **Lecturer** *(Authenticated Teacher)* | Django Auth (`username` + `password` via `/accounts/login/`) | Creates courses; uploads `.csv`/`.xlsx` student rosters; opens/closes lecture sessions; sets late cutoffs; displays projector QR/PIN; uploads classroom photo for CV headcount; approves/rejects `Not on Roster` students; toggles manual attendance; exports sheets; moderates/replies/resolves Q&A; launches preset/custom polls; generates, edits, and publishes AI summaries; creates homework assignments and triggers batch `0–100` peer-comparative reviews. |
 | **Student** *(Zero-Password Participant)* | Enters **`Student ID`** + **`Full Name`** (stored in browser `localStorage` + signed HTTP-only device cookie) | Scans QR or enters 4-digit PIN to check in; submits `Question` / `Suggestion` items (optionally anonymous to peers), replies 1-level, and upvotes; votes once in active survey polls (results shown post-vote); reads published lecture summaries; submits homework via GitHub URL or file/code upload and views own `0–100` score, feedback, and anonymized class standing. |
-| **Google Gemini API** *(External AI Actor)* | HTTPS (`google-genai`, `gemini-2.5-flash`) | Processes lecture media/transcripts into 4-section draft summaries (Part 5) and performs cohort batch homework evaluation returning `0–100` scores and qualitative peer insights (Part 6). |
+| **Google Gemini API** *(External AI Actor)* | HTTPS (`google-genai`, `gemini-3.5-flash-lite`) | Processes lecture media/transcripts into 4-section draft summaries (Part 5) and performs cohort batch homework evaluation returning `0–100` scores and qualitative peer insights (Part 6). |
 | **GitHub API / Public Git** *(External Repo Actor)* | HTTPS read-only fetch | Supplies source trees from student-submitted public GitHub URLs for batch homework analysis. |
 
 ---
@@ -130,7 +130,7 @@ flowchart LR
 - **Preconditions:** `GEMINI_API_KEY` configured; lecturer owns the `LectureSession`.
 - **Main Flow:**
   1. Lecturer uploads a transcript (`.vtt`, `.srt`, `.txt`), pastes raw lecture notes, OR uploads audio/video (`.mp4`, `.m4a`, `.mp3`).
-  2. `GeminiAIService` sends the text or uploaded media file exclusively to **Google Gemini (`gemini-2.5-flash`)** requesting four structured JSON/Markdown blocks: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+  2. `GeminiAIService` sends the text or uploaded media file exclusively to **Google Gemini (`gemini-3.5-flash-lite`)** requesting four structured JSON/Markdown blocks: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
   3. Any temporary audio/video upload is purged once Gemini completes extraction.
   4. Output is saved as `summary_status = DRAFT` visible only to the Lecturer for inline editing.
   5. Lecturer clicks **"Publish to Students"**, setting `summary_status = PUBLISHED`.
@@ -214,12 +214,12 @@ flowchart TD
 
 ### 5.6 Part 5 — Gemini Video & Transcript Summary (`REQ-AI-SUM`)
 - **`REQ-AI-SUM-01` (Multi-Format Inputs):** Accepts `.vtt`, `.srt`, `.txt` files, pasted text, or `.mp4`, `.m4a`, `.mp3` audio/video uploads.
-- **`REQ-AI-SUM-02` (Gemini-Only 4-Section Extraction):** Uses Google Gemini API (`gemini-2.5-flash`) exclusively (zero offline mock fallback) to produce *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+- **`REQ-AI-SUM-02` (Gemini-Only 4-Section Extraction):** Uses Google Gemini API (`gemini-3.5-flash-lite`) exclusively (zero offline mock fallback) to produce *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
 - **`REQ-AI-SUM-03` (Draft & Publish Workflow):** Saved in `DRAFT` status for lecturer review/editing; becomes student-visible only upon explicit publish action.
 
 ### 5.7 Part 6 — Batch Homework Review (`REQ-AI-HW`)
 - **`REQ-AI-HW-01` (Dual Submission):** Students submit either a public GitHub repository URL (`https://github.com/<owner>/<repo>`) or direct text/file upload with `Student ID` + `Full Name`.
-- **`REQ-AI-HW-02` (Batch Cohort `0–100` Evaluation):** Lecturer triggers comparative cohort batch analysis via Gemini (`gemini-2.5-flash`) + GitHub source fetcher; produces a **`0–100` integer score**, focused qualitative feedback paragraph, and anonymized comparative notes per student.
+- **`REQ-AI-HW-02` (Batch Cohort `0–100` Evaluation):** Lecturer triggers comparative cohort batch analysis via Gemini (`gemini-3.5-flash-lite`) + GitHub source fetcher; produces a **`0–100` integer score**, focused qualitative feedback paragraph, and anonymized comparative notes per student.
 - **`REQ-AI-HW-03` (Cohort Privacy Isolation):** Students view only their own `0–100` score, feedback paragraph, and anonymized peer percentages; lecturer views the full unmasked cohort matrix.
 
 ---

@@ -18,7 +18,7 @@ flowchart LR
 
     SmartClass["🎓 Smart Class Platform<br/>(Django 5.2 LTS + Local CV ONNX)"]
 
-    Gemini["✨ Google Gemini API<br/>(gemini-2.5-flash)"]
+    Gemini["✨ Google Gemini API<br/>(gemini-3.5-flash-lite)"]
     GitHub["🐙 GitHub Public Repos<br/>(REST API / Shallow Fetch)"]
 
     Lecturer -->|"Manages Courses & Rosters,<br/>Runs QR/PIN & Photo Audit,<br/>Exports Sheets, Moderates Q&A/Polls,<br/>Publishes Summaries, Runs Batch Grading"| SmartClass
@@ -78,7 +78,7 @@ flowchart TB
     Views --> ExportSvc["SpreadsheetExportService<br/>(Per-Lecture & Course Matrix CSV/XLSX)"]
     Views --> InterSvc["ClassroomInteractionService<br/>(Tagged Q&A + Replies + Sequential Polls)"]
     Views --> GitSvc["GitHubRepoService<br/>(Safe Public Repo Fetch & Filter)"]
-    Views --> GeminiSvc["GeminiAIService<br/>(Gemini 2.5 Flash Draft Summary & Batch 0-100 Grading)"]
+    Views --> GeminiSvc["GeminiAIService<br/>(Gemini 3.5 Flash-Lite Draft Summary & Batch 0-100 Grading)"]
     Views --> ErrHandler["ProblemDetailsErrorHandler<br/>(RFC 9457 application/problem+json)"]
 
     RosterSvc & RegSvc & PhotoSvc & ExportSvc & InterSvc & GeminiSvc --> ORM["Django ORM & PostgreSQL 16"]
@@ -95,7 +95,7 @@ flowchart TB
 | **`SpreadsheetExportService`** | `services/exports.py` | Streams UTF-8-BOM CSV and formatted `.xlsx` (`openpyxl`) workbooks for both **Per-Lecture Sheets** and **Full-Course Attendance Matrices**, flagging Pending rows, omitting Rejected rows, and adding the Session Summary + QR-vs-Photo Gap block. |
 | **`ClassroomInteractionService`** | `services/interactions.py` | Manages `Question`/`Suggestion` comments, peer-anonymity display projection, 1-level `CommentReply` threads, lecturer resolution/pinning/moderation, atomic `F('upvotes') + 1`, `LIVE`->`OFFLINE` badge state, and sequential survey polls (presets + custom, blind pre-vote results, `UniqueConstraint(poll, student_id)`). |
 | **`GitHubRepoService`** | `services/github_repo.py` | Validates public GitHub URLs, downloads source trees cleanly with vendor/binary filtering and per-submission byte caps, and translates HTTP `404`/`403` into structured RFC 9457 errors. |
-| **`GeminiAIService`** | `services/gemini_ai.py` | Exclusive **Google Gemini API (`gemini-2.5-flash`)** client. Runs Part 5 transcript/audio/video extraction into 4-section `DRAFT` summaries (cleaning temporary media) and Part 6 cohort batch evaluation returning `0–100` integer scores, qualitative paragraphs, and anonymized peer context. |
+| **`GeminiAIService`** | `services/gemini_ai.py` | Exclusive **Google Gemini API (`gemini-3.5-flash-lite`)** client. Runs Part 5 transcript/audio/video extraction into 4-section `DRAFT` summaries (cleaning temporary media) and Part 6 cohort batch evaluation returning `0–100` integer scores, qualitative paragraphs, and anonymized peer context. |
 | **`ProblemDetailsErrorHandler`** | `services/errors.py` | Formats all `/api/v1/*` validation, conflict, auth, CV, GitHub, and Gemini failures as RFC 9457 `application/problem+json`. |
 
 ---
@@ -130,9 +130,9 @@ flowchart TB
 - **Alternatives Rejected:** PyTorch + Ultralytics (~2+ GB image bloat); external Vision LLMs (latency + sending student faces off-site).
 - **Decision:** Use `opencv-python-headless` + `onnxruntime` running quantized/lightweight `YOLOv8n` or `YOLO11n` ONNX on CPU in memory, expose manual lecturer correction, and discard raw image bytes immediately after counting.
 
-### ADR-05: Exclusive Google Gemini API (`gemini-2.5-flash`) with Draft/Publish & Batch `0–100` Grading
-- **Context:** Earlier drafts considered a deterministic local fallback for AI features, which risked masking real API configuration errors and producing shallow pseudo-summaries.
-- **Decision:** Use **Google Gemini API (`gemini-2.5-flash`) exclusively** for Part 5 (`.vtt`/`.srt`/`.txt`/paste/`.mp4`/`.m4a`/`.mp3` -> 4-section `DRAFT` -> Lecturer `PUBLISH`) and Part 6 (batch comparative review -> `0–100` numeric score + qualitative paragraph + anonymized peer context). Surface explicit retryable RFC 9457 errors on API failure.
+### ADR-05: Exclusive Google Gemini API (`gemini-3.5-flash-lite`) with Draft/Publish & Batch `0–100` Grading
+- **Context:** Earlier drafts considered a deterministic local fallback for AI features, which risked masking real API configuration errors and producing shallow pseudo-summaries; additionally, `gemini-2.5-flash` is deprecated/rerouted by Google in favor of Gemini 3.x endpoints.
+- **Decision:** Use **Google Gemini API (`gemini-3.5-flash-lite`) exclusively** for Part 5 (`.vtt`/`.srt`/`.txt`/paste/`.mp4`/`.m4a`/`.mp3` -> 4-section `DRAFT` -> Lecturer `PUBLISH`) and Part 6 (batch comparative review -> `0–100` numeric score + qualitative paragraph + anonymized peer context). Surface explicit retryable RFC 9457 errors on API failure.
 
 ### ADR-06: PostgreSQL 16 + Dual Auth Boundary (Teacher Accounts / Passwordless Student ID+Name)
 - **Context:** Multiple teachers need private ownership of courses, rosters, and spreadsheets, whereas forcing 100+ freshmen to register/verify passwords stalls class check-in.

@@ -362,7 +362,7 @@ sequenceDiagram
     participant API as :AIController
     participant GitSvc as :GitHubRepoService
     participant GeminiSvc as :GeminiAIService
-    participant GeminiAPI as ✨ Google Gemini 2.5 Flash
+    participant GeminiAPI as ✨ Google Gemini 3.5 Flash-Lite
     participant DB as :PostgreSQL16DB
 
     Lecturer->>API: POST /api/v1/sessions/{code}/summary/draft/ (transcript or audio/video)
@@ -438,7 +438,7 @@ All error responses strictly use **RFC 9457** `application/problem+json` (`type`
 | `PATCH /api/v1/comments/<id>/moderate/` | Lecturer | Toggle `is_resolved`, `is_pinned`, or `is_hidden` | `{action}` | `200 OK` JSON | `403` Forbidden |
 | `POST /api/v1/sessions/<code>/polls/` | Lecturer | Launch preset or custom survey poll (closes any prior active poll) | `{preset_type, question, options[]}` | `201 Created` | `403`, `422` Invalid option count |
 | `POST /api/v1/polls/<id>/vote/` | Student (ID+Name) | Cast single vote and unlock live option breakdown | `{student_id, option_id}` | `201 Created` (percentages) | `409` Already voted / Closed |
-| `POST /api/v1/sessions/<code>/summary/draft/` | Lecturer | Generate editable 4-section draft summary via Gemini 2.5 Flash | Text/file (`.vtt/.srt/.txt/.mp4/.m4a/.mp3`) | `200 OK` (`{summary_status: "DRAFT", ...}`) | `422`, `503` Gemini unavailable |
+| `POST /api/v1/sessions/<code>/summary/draft/` | Lecturer | Generate editable 4-section draft summary via Gemini 3.5 Flash-Lite | Text/file (`.vtt/.srt/.txt/.mp4/.m4a/.mp3`) | `200 OK` (`{summary_status: "DRAFT", ...}`) | `422`, `503` Gemini unavailable |
 | `POST /api/v1/sessions/<code>/summary/publish/` | Lecturer | Save lecturer edits and publish summary to students | `{video_summary_draft}` | `200 OK` (`{summary_status: "PUBLISHED"}`) | `403`, `400` No draft |
 | `POST /api/v1/homework/<id>/submit/` | Student (ID+Name) | Submit public GitHub repo URL or code/file upload | `{student_id, student_name, github_url \| code_content}` | `201 Created` | `422` Missing URL/content |
 | `POST /api/v1/homework/<id>/analyze/` | Lecturer | Trigger batch comparative Gemini grading (`0–100`) & peer insights | None | `200 OK` (unmasked cohort matrix) | `403`, `503` Gemini unavailable |

@@ -1,0 +1,503 @@
+{% extends "classroom/base.html" %}
+{% block title %}Session {{ session.session_code }} — Lecturer Control Center{% endblock %}
+{% block content %}
+<div class="sc-section-header d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+  <div>
+    <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+      <a href="{% url 'course_detail' course.id %}" class="text-decoration-none small text-muted">
+        <i class="bi bi-arrow-left me-1"></i>{{ course.code }}
+      </a>
+      <span class="text-muted small">/</span>
+      <span class="sc-pill sc-pill-neutral font-mono">Code: {{ session.session_code }}</span>
+      <span id="lec-mode-badge" class="badge-live" style="font-size: 0.75rem;">LIVE</span>
+    </div>
+    <h1 class="h3 fw-bold mb-1" dir="auto">{{ course.code }} — {{ session.title }}</h1>
+    <div class="small text-muted d-flex align-items-center flex-wrap gap-2">
+      <span>Student URL:</span>
+      <a href="{% url 'student_portal' session.session_code %}" target="_blank" class="text-decoration-none">
+        <code>/s/{{ session.session_code }}/</code>
+      </a>
+      <button type="button" id="copy-student-url-btn" class="btn btn-sm btn-outline-secondary py-0 px-2">
+        <i class="bi bi-clipboard me-1"></i>Copy Link
+      </button>
+    </div>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{% url 'course_detail' course.id %}" class="btn btn-outline-secondary">
+      <i class="bi bi-people me-1"></i>Course &amp; Roster
+    </a>
+    <a href="{% url 'projector' session.session_code %}" target="_blank" class="btn btn-dark">
+      <i class="bi bi-display me-1"></i>Open Projector View
+    </a>
+    <form method="post" action="{% url 'toggle_session_status' session.session_code %}">
+      {% csrf_token %}
+      <button type="submit" class="btn {% if session.is_active %}btn-outline-danger{% else %}btn-success{% endif %}">
+        {% if session.is_active %}
+          <i class="bi bi-stop-circle me-1"></i>Close Session (Go Offline)
+        {% else %}
+          <i class="bi bi-play-circle me-1"></i>Reopen Session
+        {% endif %}
+      </button>
+    </form>
+  </div>
+</div>
+
+<div class="row g-4">
+  <!-- Part 1 & 2: Attendance, Photo Headcount & Exports -->
+  <div class="col-lg-7">
+    <div class="card p-4 mb-4">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div>
+          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Part 1 &amp; 2</div>
+          <h2 class="h5 fw-bold mb-0">Attendance &amp; Photo Audit</h2>
+        </div>
+        <div class="d-flex gap-2">
+          <a href="/api/v1/sessions/{{ session.session_code }}/export/csv/" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-filetype-csv me-1"></i>Export CSV
+          </a>
+          <a href="/api/v1/sessions/{{ session.session_code }}/export/xlsx/" class="btn btn-sm btn-success">
+            <i class="bi bi-file-earmark-excel me-1"></i>Export XLSX
+          </a>
+        </div>
+      </div>
+
+      <div class="row g-2 mb-3">
+        <div class="col-6 col-sm-3"><div class="sc-kpi"><div class="sc-kpi-label">Checked-In</div><div id="stat-checked" class="h4 sc-kpi-value mb-0">0</div></div></div>
+        <div class="col-6 col-sm-3"><div class="sc-kpi"><div class="sc-kpi-label">Pending</div><div id="stat-pending" class="h4 sc-kpi-value text-warning mb-0">0</div></div></div>
+        <div class="col-6 col-sm-3"><div class="sc-kpi"><div class="sc-kpi-label">Photo Count</div><div id="stat-photo" class="h4 sc-kpi-value text-primary mb-0">-</div></div></div>
+        <div class="col-6 col-sm-3"><div class="sc-kpi"><div class="sc-kpi-label">Photo-QR Gap</div><div id="stat-gap" class="h4 sc-kpi-value mb-0">-</div></div></div>
+      </div>
+
+      <div class="p-3 rounded-3 bg-light border mb-3">
+        <form id="photo-form" class="row g-2 align-items-center mb-2">
+          <div class="col-sm-7">
+            <input type="file" id="photo-file" accept="image/*" class="form-control form-control-sm" required>
+          </div>
+          <div class="col-sm-5 d-grid">
+            <button type="submit" class="btn btn-sm btn-primary">
+              <i class="bi bi-camera me-1"></i>Count Photo (Local YOLO)
+            </button>
+          </div>
+        </form>
+        <div class="row g-2 align-items-center">
+          <div class="col-sm-7 small text-muted">
+            <i class="bi bi-shield-check text-success me-1"></i>Counted in RAM &amp; discarded immediately. Manual adjust:
+          </div>
+          <div class="col-8 col-sm-3"><input type="number" id="adjust-count-input" min="0" class="form-control form-control-sm" placeholder="Manual #"></div>
+          <div class="col-4 col-sm-2 d-grid"><button id="adjust-count-btn" class="btn btn-sm btn-outline-dark">Save</button></div>
+        </div>
+        <div id="photo-msg" class="small mt-2 mb-0"></div>
+      </div>
+
+      <div class="row g-2 mb-3">
+        <div class="col-sm-7">
+          <div class="input-group input-group-sm">
+            <span class="input-group-text bg-white text-muted"><i class="bi bi-search"></i></span>
+            <input type="search" id="att-search" class="form-control" placeholder="Search Student ID or Name...">
+          </div>
+        </div>
+        <div class="col-sm-5">
+          <select id="att-filter" class="form-select form-select-sm">
+            <option value="all">Filter: All Students</option>
+            <option value="present">Present</option>
+            <option value="late">Late</option>
+            <option value="absent">Absent</option>
+            <option value="not_on_roster">Not on Roster (Pending)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-responsive sc-scroll border rounded-3" style="max-height: 360px;">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Approval</th><th>Actions</th></tr></thead>
+          <tbody id="att-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Part 5: Gemini Video/Transcript Summary -->
+    <div class="card p-4">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div>
+          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Part 5</div>
+          <h2 class="h5 fw-bold mb-0">Lecture Summary (Draft &amp; Publish)</h2>
+        </div>
+        <span class="sc-pill sc-pill-indigo"><i class="bi bi-stars me-1"></i>Gemini 3.5 Flash-Lite</span>
+      </div>
+      <p class="small text-muted mb-3">Upload <code>.vtt/.srt/.txt</code>, paste lecture notes, or upload <code>.mp4/.m4a/.mp3</code>.</p>
+      <form id="summary-gen-form" class="mb-3">
+        <textarea id="summary-transcript" rows="3" class="form-control mb-2" dir="auto" placeholder="Paste transcript or notes..."></textarea>
+        <div class="row g-2">
+          <div class="col-sm-8"><input type="file" id="summary-file" accept=".vtt,.srt,.txt,.mp4,.m4a,.mp3" class="form-control form-control-sm"></div>
+          <div class="col-sm-4 d-grid"><button type="submit" id="summary-gen-btn" class="btn btn-sm btn-primary"><i class="bi bi-magic me-1"></i>Generate Draft</button></div>
+        </div>
+      </form>
+      <div id="summary-status-msg" class="small mb-2"></div>
+      <div id="summary-editor" class="d-none border-top pt-3 mt-2">
+        <div class="mb-2">
+          <label class="form-label small fw-bold">1. Executive Summary</label>
+          <textarea id="edit-exec" rows="2" class="form-control form-control-sm" dir="auto"></textarea>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-bold">2. Key Technical Concepts (1 per line)</label>
+          <textarea id="edit-concepts" rows="3" class="form-control form-control-sm" dir="auto"></textarea>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-bold">3. Topic Timeline (1 per line)</label>
+          <textarea id="edit-timeline" rows="2" class="form-control form-control-sm" dir="auto"></textarea>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-bold">4. Next-Class Action Items (1 per line)</label>
+          <textarea id="edit-actions" rows="2" class="form-control form-control-sm" dir="auto"></textarea>
+        </div>
+        <button id="publish-summary-btn" class="btn btn-success w-100">
+          <i class="bi bi-broadcast me-1"></i>Publish Summary to Students
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Part 3 & 4: Polls & Q&A -->
+  <div class="col-lg-5">
+    <div class="card p-4 mb-4">
+      <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Part 4</div>
+      <h2 class="h5 fw-bold mb-3">On-the-Spot Survey Polls</h2>
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <button class="btn btn-sm btn-outline-primary preset-poll-btn" data-preset="UNDERSTANDING">Understanding Check</button>
+        <button class="btn btn-sm btn-outline-primary preset-poll-btn" data-preset="PACE">Pace Check</button>
+        <button class="btn btn-sm btn-outline-primary preset-poll-btn" data-preset="ABCD">A/B/C/D</button>
+        <button class="btn btn-sm btn-outline-primary preset-poll-btn" data-preset="YESNO">Yes/No</button>
+      </div>
+      <form id="custom-poll-form" class="mb-3">
+        <input type="text" id="poll-q" class="form-control form-control-sm mb-2" dir="auto" placeholder="Custom poll question..." required>
+        <textarea id="poll-opts" rows="2" class="form-control form-control-sm mb-2" placeholder="2 to 5 options, one per line..." required></textarea>
+        <button type="submit" class="btn btn-sm btn-dark w-100"><i class="bi bi-bar-chart me-1"></i>Launch Custom Poll</button>
+      </form>
+      <div id="lec-active-poll" class="mb-3"></div>
+      <details>
+        <summary class="small fw-semibold text-muted" style="cursor: pointer;">Session Poll History</summary>
+        <div id="lec-poll-history" class="mt-2 small"></div>
+      </details>
+    </div>
+
+    <div class="card p-4">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Part 3</div>
+          <h2 class="h5 fw-bold mb-0">Q&amp;A Moderation</h2>
+        </div>
+        <span class="sc-pill sc-pill-neutral">Unmasked IDs</span>
+      </div>
+      <div id="lec-qa-list" class="vstack gap-2 sc-scroll" style="max-height: 460px; overflow-y: auto;"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const CODE = "{{ session.session_code }}";
+let loadedSummaryDraft = false;
+
+document.getElementById("copy-student-url-btn")?.addEventListener("click", async () => {
+  const fullUrl = `${window.location.origin}/s/${CODE}/`;
+  try {
+    await navigator.clipboard.writeText(fullUrl);
+    const btn = document.getElementById("copy-student-url-btn");
+    btn.innerHTML = '<i class="bi bi-check2 me-1"></i>Copied';
+    setTimeout(() => { btn.innerHTML = '<i class="bi bi-clipboard me-1"></i>Copy Link'; }, 1500);
+  } catch (e) {}
+});
+
+function makePill(text, tone) {
+  const sp = document.createElement("span");
+  sp.className = `sc-pill sc-pill-${tone}`;
+  sp.textContent = text;
+  return sp;
+}
+
+async function moderateAttendance(recordId, action, statusVal = "", addRoster = false) {
+  await fetch(`/api/v1/attendance/${recordId}/moderate/`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, status: statusVal, add_to_roster: addRoster }),
+  });
+  refreshLecturer();
+}
+
+async function manualAttendance(sid, name, statusVal) {
+  await fetch(`/api/v1/sessions/${CODE}/attendance/manual/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ student_id: sid, student_name: name, status: statusVal }),
+  });
+  refreshLecturer();
+}
+
+async function moderateComment(id, action) {
+  await fetch(`/api/v1/comments/${id}/moderate/`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action }),
+  });
+  refreshLecturer();
+}
+
+async function refreshLecturer() {
+  const q = encodeURIComponent(document.getElementById("att-search").value);
+  const f = encodeURIComponent(document.getElementById("att-filter").value);
+  const res = await fetch(`/api/v1/sessions/${CODE}/live-state/?q=${q}&filter=${f}`);
+  if (!res.ok) return;
+  const data = await res.json();
+
+  document.getElementById("stat-checked").textContent = data.checked_in_count;
+  document.getElementById("stat-pending").textContent = data.pending_count;
+  document.getElementById("stat-photo").textContent = data.photo_headcount ?? "-";
+  document.getElementById("stat-gap").textContent = data.qr_vs_photo_gap ?? "-";
+
+  const modeBadge = document.getElementById("lec-mode-badge");
+  modeBadge.textContent = data.qa_mode;
+  modeBadge.className = data.qa_mode === "LIVE" ? "badge-live" : "badge-offline";
+
+  // Attendance rows
+  const tbody = document.getElementById("att-tbody");
+  const frag = document.createDocumentFragment();
+  (data.attendance_rows || []).forEach(r => {
+    const tr = document.createElement("tr");
+    const tdId = document.createElement("td"); tdId.className = "font-mono small"; tdId.textContent = r.student_id;
+    const tdName = document.createElement("td"); tdName.dir = "auto"; tdName.className = "fw-medium"; tdName.textContent = r.student_name;
+    const tdStatus = document.createElement("td");
+    const sTone = r.status === "PRESENT" ? "success" : (r.status === "LATE" ? "warning" : "neutral");
+    tdStatus.appendChild(makePill(r.status, sTone));
+    const tdApp = document.createElement("td");
+    const aTone = r.approval_status === "APPROVED" ? "success" : (r.approval_status === "PENDING" ? "warning" : "danger");
+    tdApp.appendChild(makePill(r.not_on_roster ? `${r.approval_status} · Off Roster` : r.approval_status, aTone));
+    const tdAct = document.createElement("td");
+    tdAct.className = "text-nowrap";
+
+    if (r.record_id && r.approval_status === "PENDING") {
+      const bApp = document.createElement("button");
+      bApp.className = "btn btn-success btn-sm py-0 px-2 me-1";
+      bApp.textContent = "Approve";
+      bApp.onclick = () => moderateAttendance(r.record_id, "approve", "", true);
+      const bRej = document.createElement("button");
+      bRej.className = "btn btn-sm btn-outline-danger py-0 px-2 me-1";
+      bRej.textContent = "Reject";
+      bRej.onclick = () => moderateAttendance(r.record_id, "reject");
+      tdAct.append(bApp, bRej);
+    }
+    const bPres = document.createElement("button");
+    bPres.className = "btn btn-sm btn-outline-secondary py-0 px-2";
+    bPres.textContent = r.status === "PRESENT" ? "Mark Late" : "Mark Present";
+    bPres.onclick = () => manualAttendance(r.student_id, r.student_name, r.status === "PRESENT" ? "LATE" : "PRESENT");
+    tdAct.append(bPres);
+    tr.append(tdId, tdName, tdStatus, tdApp, tdAct);
+    frag.appendChild(tr);
+  });
+  tbody.replaceChildren(frag);
+
+  // Active poll
+  const pBox = document.getElementById("lec-active-poll");
+  if (data.active_poll) {
+    const wrap = document.createElement("div");
+    wrap.className = "p-3 bg-light rounded-3 border";
+    const hdr = document.createElement("div");
+    hdr.className = "d-flex justify-content-between align-items-center mb-2";
+    const qt = document.createElement("strong"); qt.textContent = data.active_poll.question;
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "btn btn-sm btn-outline-danger py-0 px-2";
+    closeBtn.textContent = "Close";
+    closeBtn.onclick = async () => { await fetch(`/api/v1/polls/${data.active_poll.id}/close/`, { method: "POST" }); refreshLecturer(); };
+    hdr.append(qt, closeBtn);
+    wrap.appendChild(hdr);
+    data.active_poll.options.forEach(o => {
+      const row = document.createElement("div");
+      row.className = "mb-2";
+      const lbl = document.createElement("div");
+      lbl.className = "d-flex justify-content-between small";
+      const ls = document.createElement("span"); ls.textContent = o.label;
+      const vs = document.createElement("span"); vs.className = "font-mono"; vs.textContent = `${o.vote_count} (${o.percentage}%)`;
+      lbl.append(ls, vs);
+      const prog = document.createElement("div"); prog.className = "progress"; prog.style.height = "7px";
+      const bar = document.createElement("div"); bar.className = "progress-bar bg-primary"; bar.style.width = `${o.percentage}%`;
+      prog.appendChild(bar);
+      row.append(lbl, prog);
+      wrap.appendChild(row);
+    });
+    pBox.replaceChildren(wrap);
+  } else {
+    const empty = document.createElement("div");
+    empty.className = "small text-muted py-2 text-center border rounded-3";
+    empty.textContent = "No active poll.";
+    pBox.replaceChildren(empty);
+  }
+
+  // Poll history
+  const hBox = document.getElementById("lec-poll-history");
+  const hFrag = document.createDocumentFragment();
+  (data.poll_history || []).forEach(hp => {
+    const div = document.createElement("div");
+    div.className = "border-bottom py-2";
+    div.textContent = `${hp.question} — ${hp.total_votes} votes`;
+    hFrag.appendChild(div);
+  });
+  hBox.replaceChildren(hFrag);
+
+  // Q&A list
+  const qaBox = document.getElementById("lec-qa-list");
+  const qFrag = document.createDocumentFragment();
+  (data.comments || []).forEach(c => {
+    const card = document.createElement("div");
+    card.className = `p-3 border rounded-3 ${c.is_resolved ? "bg-success-subtle border-success" : "bg-light bg-opacity-50"}`;
+    const meta = document.createElement("div");
+    meta.className = "d-flex justify-content-between align-items-center small fw-semibold mb-1";
+    const metaLeft = document.createElement("span");
+    metaLeft.textContent = `[${c.category}] ${c.author_display}`;
+    const metaVotes = makePill(`+${c.upvotes}`, "indigo");
+    meta.append(metaLeft, metaVotes);
+    const body = document.createElement("div");
+    body.dir = "auto";
+    body.className = "my-2 text-dark";
+    body.textContent = c.body;
+    const ctrls = document.createElement("div");
+    ctrls.className = "d-flex gap-2 mt-2 mb-1";
+    ["resolve", "pin", "hide"].forEach(act => {
+      const b = document.createElement("button");
+      b.className = "btn btn-sm btn-outline-dark py-0 px-2 text-capitalize";
+      b.textContent = act;
+      b.onclick = () => moderateComment(c.id, act);
+      ctrls.appendChild(b);
+    });
+    card.append(meta, body, ctrls);
+    (c.replies || []).forEach(rep => {
+      const rd = document.createElement("div");
+      rd.className = "ms-3 ps-2 border-start small text-muted mt-1";
+      rd.textContent = `${rep.author_display}: ${rep.body}`;
+      card.appendChild(rd);
+    });
+    qFrag.appendChild(card);
+  });
+  qaBox.replaceChildren(qFrag);
+
+  if (data.draft_summary && !loadedSummaryDraft) {
+    loadedSummaryDraft = true;
+    populateSummaryEditor(data.draft_summary);
+  }
+}
+
+function populateSummaryEditor(draft) {
+  document.getElementById("summary-editor").classList.remove("d-none");
+  document.getElementById("edit-exec").value = draft.executive_summary || "";
+  document.getElementById("edit-concepts").value = (draft.key_concepts || []).join("\n");
+  document.getElementById("edit-timeline").value = (draft.topic_timeline || []).join("\n");
+  document.getElementById("edit-actions").value = (draft.action_items || []).join("\n");
+}
+
+document.getElementById("photo-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData();
+  fd.append("photo", document.getElementById("photo-file").files[0]);
+  const res = await fetch(`/api/v1/sessions/${CODE}/photo-headcount/`, { method: "POST", body: fd });
+  const data = await res.json();
+  const msg = document.getElementById("photo-msg");
+  msg.className = res.ok ? "small mt-2 mb-0 text-success fw-bold" : "small mt-2 mb-0 text-danger";
+  msg.textContent = res.ok ? `Detected ${data.detected_count} people (QR gap: ${data.gap}). Photo purged.` : (data.detail || "Photo failed.");
+  refreshLecturer();
+});
+
+document.getElementById("adjust-count-btn").addEventListener("click", async () => {
+  const val = document.getElementById("adjust-count-input").value;
+  await fetch(`/api/v1/sessions/${CODE}/photo-headcount/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ adjusted_count: val }),
+  });
+  refreshLecturer();
+});
+
+document.querySelectorAll(".preset-poll-btn").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    await fetch(`/api/v1/sessions/${CODE}/polls/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preset_type: btn.dataset.preset }),
+    });
+    refreshLecturer();
+  });
+});
+
+document.getElementById("custom-poll-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await fetch(`/api/v1/sessions/${CODE}/polls/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      preset_type: "CUSTOM",
+      question: document.getElementById("poll-q").value,
+      options: document.getElementById("poll-opts").value,
+    }),
+  });
+  document.getElementById("poll-q").value = "";
+  document.getElementById("poll-opts").value = "";
+  refreshLecturer();
+});
+
+document.getElementById("summary-gen-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById("summary-status-msg");
+  const genBtn = document.getElementById("summary-gen-btn");
+  genBtn.disabled = true;
+  msg.className = "small mb-2 text-secondary";
+  msg.textContent = "Generating Gemini 3.5 Flash-Lite summary draft...";
+  try {
+    const fileEl = document.getElementById("summary-file");
+    let res;
+    if (fileEl.files.length > 0) {
+      const fd = new FormData();
+      fd.append("transcript", document.getElementById("summary-transcript").value);
+      fd.append("file", fileEl.files[0]);
+      res = await fetch(`/api/v1/sessions/${CODE}/summary/draft/`, { method: "POST", body: fd });
+    } else {
+      res = await fetch(`/api/v1/sessions/${CODE}/summary/draft/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transcript: document.getElementById("summary-transcript").value }),
+      });
+    }
+    const data = await res.json();
+    if (res.ok) {
+      msg.className = "small mb-2 text-success fw-bold";
+      msg.textContent = "Draft generated. Review below and click Publish when ready.";
+      populateSummaryEditor(data.video_summary_draft);
+    } else {
+      msg.className = "small mb-2 text-danger";
+      msg.textContent = data.detail || "Gemini generation failed.";
+    }
+  } finally {
+    genBtn.disabled = false;
+  }
+});
+
+document.getElementById("publish-summary-btn").addEventListener("click", async () => {
+  const payload = {
+    executive_summary: document.getElementById("edit-exec").value.trim(),
+    key_concepts: document.getElementById("edit-concepts").value.split("\n").map(s => s.trim()).filter(Boolean),
+    topic_timeline: document.getElementById("edit-timeline").value.split("\n").map(s => s.trim()).filter(Boolean),
+    action_items: document.getElementById("edit-actions").value.split("\n").map(s => s.trim()).filter(Boolean),
+  };
+  const res = await fetch(`/api/v1/sessions/${CODE}/summary/publish/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ video_summary_draft: payload }),
+  });
+  const msg = document.getElementById("summary-status-msg");
+  msg.className = res.ok ? "small mb-2 text-success fw-bold" : "small mb-2 text-danger";
+  msg.textContent = res.ok ? "Published to student portal!" : "Publish failed.";
+});
+
+document.getElementById("att-search").addEventListener("input", refreshLecturer);
+document.getElementById("att-filter").addEventListener("change", refreshLecturer);
+refreshLecturer();
+setInterval(refreshLecturer, 2000);
+</script>
+{% endblock %}

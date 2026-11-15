@@ -1,0 +1,193 @@
+from django.contrib.auth import views as auth_views
+from django.urls import path
+from classroom import views
+
+urlpatterns = [
+    # Health & Home
+    path("healthz/", views.healthz_view, name="healthz"),
+    path("", views.home_view, name="home"),
+    # Multi-Teacher Auth
+    path(
+        "accounts/login/",
+        auth_views.LoginView.as_view(template_name="classroom/login.html"),
+        name="login",
+    ),
+    path("accounts/logout/", auth_views.LogoutView.as_view(), name="logout"),
+    path("accounts/register/", views.lecturer_register_view, name="register"),
+    # Lecturer Web Dashboard
+    path("lecturer/", views.lecturer_dashboard_view, name="lecturer_dashboard"),
+    path(
+        "lecturer/courses/<int:course_id>/",
+        views.course_detail_view,
+        name="course_detail",
+    ),
+    path(
+        "lecturer/courses/<int:course_id>/delete/",
+        views.delete_course_view,
+        name="delete_course",
+    ),
+    path(
+        "lecturer/courses/<int:course_id>/sessions/create/",
+        views.create_session_view,
+        name="create_session",
+    ),
+    path(
+        "lecturer/courses/<int:course_id>/homework/create/",
+        views.create_homework_view,
+        name="create_homework",
+    ),
+    path(
+        "lecturer/sessions/<str:code>/",
+        views.lecturer_session_view,
+        name="lecturer_session",
+    ),
+    path(
+        "lecturer/sessions/<str:code>/toggle-status/",
+        views.toggle_session_status_view,
+        name="toggle_session_status",
+    ),
+    path(
+        "session/<str:code>/projector/",
+        views.projector_view,
+        name="projector",
+    ),
+    path(
+        "lecturer/homework/<int:hw_id>/",
+        views.lecturer_homework_view,
+        name="lecturer_homework",
+    ),
+    path(
+        "lecturer/homework/<int:hw_id>/attachment/",
+        views.update_homework_attachment_view,
+        name="update_homework_attachment",
+    ),
+    # Student Mobile Portal
+    path("attend/<str:code>/", views.student_portal_view, name="attend_session"),
+    path("s/<str:code>/", views.student_portal_view, name="student_portal"),
+    path(
+        "homework/<int:hw_id>/student/",
+        views.student_homework_view,
+        name="student_homework",
+    ),
+    path(
+        "homework/<int:hw_id>/attachment/",
+        views.homework_attachment_view,
+        name="homework_attachment",
+    ),
+    # REST API v1
+    path(
+        "api/v1/courses/<int:course_id>/roster/import/",
+        views.api_import_roster,
+        name="api_import_roster",
+    ),
+    path(
+        "api/v1/courses/<int:course_id>/roster/",
+        views.api_course_roster,
+        name="api_course_roster",
+    ),
+    path(
+        "api/v1/courses/<int:course_id>/roster/clear/",
+        views.api_clear_roster,
+        name="api_clear_roster",
+    ),
+    path(
+        "api/v1/courses/<int:course_id>/roster/<int:entry_id>/",
+        views.api_course_roster_entry,
+        name="api_course_roster_entry",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/live-state/",
+        views.api_live_state,
+        name="api_live_state",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/checkin/",
+        views.api_checkin,
+        name="api_checkin",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/photo-headcount/",
+        views.api_photo_headcount,
+        name="api_photo_headcount",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/attendance/manual/",
+        views.api_manual_attendance,
+        name="api_manual_attendance",
+    ),
+    path(
+        "api/v1/attendance/<int:record_id>/moderate/",
+        views.api_moderate_attendance,
+        name="api_moderate_attendance",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/export/<str:fmt>/",
+        views.api_export_session,
+        name="api_export_session",
+    ),
+    path(
+        "api/v1/courses/<int:course_id>/export-matrix/<str:fmt>/",
+        views.api_export_course_matrix,
+        name="api_export_course_matrix",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/comments/",
+        views.api_post_comment,
+        name="api_post_comment",
+    ),
+    path(
+        "api/v1/comments/<int:comment_id>/replies/",
+        views.api_post_reply,
+        name="api_post_reply",
+    ),
+    path(
+        "api/v1/comments/<int:comment_id>/upvote/",
+        views.api_upvote_comment,
+        name="api_upvote_comment",
+    ),
+    path(
+        "api/v1/comments/<int:comment_id>/moderate/",
+        views.api_moderate_comment,
+        name="api_moderate_comment",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/polls/",
+        views.api_launch_poll,
+        name="api_launch_poll",
+    ),
+    path(
+        "api/v1/polls/<int:poll_id>/vote/",
+        views.api_vote_poll,
+        name="api_vote_poll",
+    ),
+    path(
+        "api/v1/polls/<int:poll_id>/close/",
+        views.api_close_poll,
+        name="api_close_poll",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/summary/draft/",
+        views.api_generate_summary_draft,
+        name="api_generate_summary_draft",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/summary/publish/",
+        views.api_publish_summary,
+        name="api_publish_summary",
+    ),
+    path(
+        "api/v1/homework/<int:hw_id>/submit/",
+        views.api_submit_homework,
+        name="api_submit_homework",
+    ),
+    path(
+        "api/v1/homework/<int:hw_id>/analyze/",
+        views.api_analyze_homework,
+        name="api_analyze_homework",
+    ),
+    path(
+        "api/v1/homework/<int:hw_id>/my-review/",
+        views.api_my_homework_review,
+        name="api_my_homework_review",
+    ),
+]

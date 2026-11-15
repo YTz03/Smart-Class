@@ -1,0 +1,199 @@
+{% extends "classroom/base.html" %}
+{% block title %}Homework Cohort Matrix — {{ assignment.title }}{% endblock %}
+{% block content %}
+<div class="sc-section-header d-flex justify-content-between align-items-start flex-wrap gap-3 mb-4">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <a href="{% url 'course_detail' assignment.course.id %}" class="text-decoration-none small text-muted">
+        <i class="bi bi-arrow-left me-1"></i>{{ assignment.course.code }}
+      </a>
+      <span class="text-muted small">/</span>
+      <span class="sc-pill sc-pill-indigo">Homework Matrix</span>
+    </div>
+    <h1 class="h3 fw-bold mb-2" dir="auto">{{ assignment.course.code }} — {{ assignment.title }}</h1>
+    {% if assignment.prompt %}
+    <div class="p-2 px-3 rounded-3 bg-light border small text-muted mb-0">
+      <strong class="text-dark">Rubric:</strong> <span dir="auto">{{ assignment.prompt }}</span>
+    </div>
+    {% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{% url 'course_detail' assignment.course.id %}" class="btn btn-outline-secondary">
+      <i class="bi bi-arrow-left me-1"></i>Back to Course
+    </a>
+    <a href="{% url 'student_homework' assignment.id %}" target="_blank" class="btn btn-outline-primary">
+      <i class="bi bi-box-arrow-up-right me-1"></i>Student Submission URL
+    </a>
+  </div>
+</div>
+
+<div class="card p-4 mb-4">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+    <div>
+      <div class="small text-uppercase fw-bold text-muted mb-1" style="letter-spacing: 0.04em;">Assignment Document</div>
+      {% if assignment.has_attachment %}
+        <div class="d-flex align-items-center flex-wrap gap-2">
+          {% if assignment.is_pdf_attachment %}
+            <i class="bi bi-file-earmark-pdf-fill text-danger fs-5"></i>
+          {% elif assignment.is_slide_attachment %}
+            <i class="bi bi-file-earmark-slides-fill text-warning fs-5"></i>
+          {% else %}
+            <i class="bi bi-file-earmark-text-fill text-primary fs-5"></i>
+          {% endif %}
+          <span class="fw-semibold" dir="auto">{{ assignment.attachment_name }}</span>
+          <span class="sc-pill sc-pill-neutral font-mono">{{ assignment.attachment_size_display }}</span>
+          {% if assignment.is_inline_viewable %}
+            <a href="{% url 'homework_attachment' assignment.id %}" target="_blank" class="btn btn-sm btn-outline-primary">
+              <i class="bi bi-eye me-1"></i>View
+            </a>
+          {% endif %}
+          <a href="{% url 'homework_attachment' assignment.id %}?download=1" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-download me-1"></i>Download
+          </a>
+          {% if assignment.has_attachment and assignment.prompt %}
+          <form method="post" action="{% url 'update_homework_attachment' assignment.id %}" class="d-inline" onsubmit="return confirm('Remove attached document from this assignment?');">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="remove">
+            <button type="submit" class="btn btn-sm btn-outline-danger">
+              <i class="bi bi-trash me-1"></i>Remove
+            </button>
+          </form>
+          {% endif %}
+        </div>
+      {% else %}
+        <div class="small text-muted">No assignment file attached yet. Upload a PDF, PowerPoint slide deck, Word doc, or text brief.</div>
+      {% endif %}
+    </div>
+    <form method="post" action="{% url 'update_homework_attachment' assignment.id %}" enctype="multipart/form-data" class="d-flex align-items-center gap-2 flex-wrap">
+      {% csrf_token %}
+      <input type="file" name="assignment_file" accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md" class="form-control form-control-sm" style="max-width: 260px;" required>
+      <button type="submit" class="btn btn-sm btn-dark text-nowrap">
+        <i class="bi bi-upload me-1"></i>{% if assignment.has_attachment %}Replace File{% else %}Attach File{% endif %}
+      </button>
+    </form>
+  </div>
+  {% if assignment.attachment_extracted_text %}
+  <details class="mt-3">
+    <summary class="small fw-semibold text-primary" style="cursor: pointer;">
+      <i class="bi bi-stars me-1"></i>Preview extracted document content (read by Gemini AI during grading)
+    </summary>
+    <pre class="mt-2 p-3 rounded-3 bg-light border small mb-0 sc-scroll" dir="auto" style="max-height: 220px; white-space: pre-wrap;">{{ assignment.attachment_extracted_text }}</pre>
+  </details>
+  {% endif %}
+</div>
+
+<div class="card p-4 mb-4">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+    <div>
+      <div class="d-flex align-items-center gap-2 mb-1">
+        <span class="sc-pill sc-pill-indigo"><i class="bi bi-stars me-1"></i>Gemini 3.5 Flash-Lite</span>
+        <span class="sc-pill sc-pill-neutral">Scale: 0–100</span>
+      </div>
+      <h2 class="h5 fw-bold mb-1">Batch Cohort Evaluation (0–100)</h2>
+      <p class="small text-muted mb-0">Collect student GitHub/code submissions first, then run comparative grading across the entire cohort.</p>
+    </div>
+    <button id="run-batch-btn" class="btn btn-success btn-lg px-4">
+      <i class="bi bi-play-circle me-2"></i>Run Batch Peer Review
+    </button>
+  </div>
+
+  <div id="batch-msg" class="mt-3"></div>
+
+  {% if assignment.cohort_summary %}
+  <div class="mt-3 p-4 rounded-4 border bg-light d-flex align-items-center flex-wrap gap-3">
+    <div class="sc-kpi px-4 py-2 bg-white">
+      <div class="sc-kpi-label">Cohort Average</div>
+      <div class="sc-kpi-value h3 mb-0 text-primary">{{ assignment.cohort_summary.average_score }} <span class="fs-6 text-muted fw-normal">/ 100</span></div>
+    </div>
+    <div class="flex-grow-1" style="min-width: 240px;">
+      <div class="small text-uppercase fw-bold text-muted mb-1" style="letter-spacing: 0.04em;">Cohort Synthesis</div>
+      <div dir="auto" class="mb-0 text-dark">{{ assignment.cohort_summary.summary }}</div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card p-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h2 class="h5 fw-bold mb-0">Unmasked Lecturer Cohort Matrix</h2>
+    <span class="sc-pill sc-pill-neutral">{{ submissions.count }} Submissions</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Student ID</th>
+          <th>Full Name</th>
+          <th>Format</th>
+          <th class="text-center">Score (0–100)</th>
+          <th>Qualitative Feedback</th>
+          <th>Anonymized Peer Context</th>
+          <th>Warnings</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in submissions %}
+        <tr>
+          <td class="font-mono small fw-semibold">{{ s.student_id }}</td>
+          <td dir="auto" class="fw-medium">{{ s.student_name }}</td>
+          <td>
+            <span class="sc-pill sc-pill-neutral">{{ s.submission_type }}</span>
+            {% if s.github_url %}<div class="small mt-1"><a href="{{ s.github_url }}" target="_blank" class="text-decoration-none"><i class="bi bi-github me-1"></i>{{ s.github_url }}</a></div>{% endif %}
+          </td>
+          <td class="text-center">
+            {% if s.score is not None %}
+              {% if s.score >= 85 %}
+                <span class="sc-pill sc-pill-success fs-6 font-mono">{{ s.score }}</span>
+              {% elif s.score >= 60 %}
+                <span class="sc-pill sc-pill-indigo fs-6 font-mono">{{ s.score }}</span>
+              {% else %}
+                <span class="sc-pill sc-pill-warning fs-6 font-mono">{{ s.score }}</span>
+              {% endif %}
+            {% else %}
+              <span class="text-muted">-</span>
+            {% endif %}
+          </td>
+          <td dir="auto" class="small" style="min-width: 220px;">{{ s.qualitative_feedback }}</td>
+          <td dir="auto" class="small text-muted" style="min-width: 180px;">{{ s.anonymized_peer_insight }}</td>
+          <td class="small text-danger">{{ s.fetch_error }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-muted text-center py-4">No student submissions yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.getElementById("run-batch-btn").addEventListener("click", async () => {
+  const btn = document.getElementById("run-batch-btn");
+  const msg = document.getElementById("batch-msg");
+  const origHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Evaluating Cohort...';
+  msg.className = "mt-3 alert alert-secondary";
+  msg.textContent = "Running Gemini 3.5 Flash-Lite comparative cohort analysis...";
+  try {
+    const res = await fetch("/api/v1/homework/{{ assignment.id }}/analyze/", { method: "POST" });
+    const data = await res.json();
+    if (res.ok) {
+      msg.className = "mt-3 alert alert-success";
+      msg.textContent = `Completed batch evaluation! Average Score: ${data.cohort_summary.average_score}/100`;
+      setTimeout(() => location.reload(), 800);
+    } else {
+      msg.className = "mt-3 alert alert-danger";
+      msg.textContent = data.detail || "Batch evaluation failed.";
+    }
+  } catch (err) {
+    msg.className = "mt-3 alert alert-danger";
+    msg.textContent = "Network or timeout error while running batch evaluation.";
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
+  }
+});
+</script>
+{% endblock %}

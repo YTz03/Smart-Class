@@ -1,0 +1,1189 @@
+import io
+import json
+import pathlib
+import tempfile
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import openpyxl
+import pytest
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connections
+from django.test import Client
+from django.utils import timezone
+
+from classroom.models import (
+    AttendanceRecord,
+    Comment,
+    Course,
+    CourseRosterEntry,
+    HomeworkAssignment,
+    HomeworkSubmission,
+    LectureSession,
+    Poll,
+    PollVote,
+)
+from classroom.services import (
+    AttendanceRegistrationService,
+    AttendanceTokenService,
+    ClassroomInteractionService,
+    GeminiAIService,
+    GitHubRepoService,
+    PhotoHeadcountService,
+    RosterService,
+    SpreadsheetExportService,
+)
+
+User = get_user_model()
+
+
+def _create_lecturer(username: str = "prof_a", password: str = "pass12345") -> User:
+    return User.objects.create_user(username=username, password=password)
+
+
+def _create_course_and_session(lecturer: User, code: str = "CS101") -> tuple[Course, LectureSession]:
+    course = Course.objects.create(
+        lecturer=lecturer,
+        code=code,
+        title="Software Engineering (OOP/OOD)",
+        semester="2026-A",
+    )
+    CourseRosterEntry.objects.create(
+        course=course, student_id="318920100", full_name="Dana Levi"
+    )
+    CourseRosterEntry.objects.create(
+        course=course, student_id="318920200", full_name="Noam Cohen"
+    )
+    CourseRosterEntry.objects.create(
+        course=course, student_id="318920300", full_name="יונתן צפניה"
+    )
+    session = LectureSession.objects.create(
+        course=course,
+        session_code=f"L_{code}",
+        title="Lecture 01",
+        late_cutoff_minutes=15,
+    )
+    return course, session
+
+
+def _build_mock_zip_bytes(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for rel_path, content in files.items():
+            zf.writestr(f"student-repo-main/{rel_path}", content)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# 2.1 Foundation, Auth & Roster Tests (TC-CORE-01 .. TC-CORE-03)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_tc_core_01_multi_teacher_isolation():
+    prof_a = _create_lecturer("prof_a")
+    prof_b = _create_lecturer("prof_b")
+    course_a, session_a = _create_course_and_session(prof_a, "CS101")
+    hw_a = HomeworkAssignment.objects.create(
+        course=course_a, title="HW1", prompt="Design UML"
+    )
+
+    client_b = Client()
+    client_b.force_login(prof_b)
+
+    endpoints_get = [
+        f"/api/v1/sessions/{session_a.session_code}/export/csv/",
+        f"/api/v1/courses/{course_a.id}/export-matrix/xlsx/",
+    ]
+    for url in endpoints_get:
+        resp = client_b.get(url)
+        assert resp.status_code == 403
+        assert resp["Content-Type"] == "application/problem+json"
+
+    endpoints_post = [
+        f"/api/v1/courses/{course_a.id}/roster/import/",
+        f"/api/v1/sessions/{session_a.session_code}/polls/",
+        f"/api/v1/sessions/{session_a.session_code}/photo-headcount/",
+        f"/api/v1/homework/{hw_a.id}/analyze/",
+    ]
+    for url in endpoints_post:
+        resp = client_b.post(url, data=json.dumps({}), content_type="application/json")
+        assert resp.status_code == 403
+        assert resp["Content-Type"] == "application/problem+json"
+
+    client_a = Client()
+    client_a.force_login(prof_a)
+    ok_resp = client_a.get(f"/api/v1/sessions/{session_a.session_code}/export/csv/")
+    assert ok_resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_tc_core_02_roster_csv_xlsx_and_validation():
+    prof = _create_lecturer("prof_roster")
+    course = Course.objects.create(lecturer=prof, code="SE201", title="Design")
+    client = Client()
+    client.force_login(prof)
+
+    # Bilingual CSV with UTF-8 BOM
+    csv_text = "\ufeffStudent ID,Full Name,Email\n111222333,יונתן צפניה,y@test.edu\n444555666,Alice Smith,a@test.edu\n"
+    csv_file = SimpleUploadedFile("roster.csv", csv_text.encode("utf-8"), content_type="text/csv")
+    res_csv = client.post(f"/api/v1/courses/{course.id}/roster/import/", {"file": csv_file})
+    assert res_csv.status_code == 200
+    assert res_csv.json()["imported"] == 2
+
+    # XLSX upload updating + inserting
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Student ID", "Full Name"])
+    ws.append(["111222333", "יונתן צפניה"])
+    ws.append(["777888999", "Dana Levi"])
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+    xlsx_file = SimpleUploadedFile(
+        "roster.xlsx",
+        xlsx_buf.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    res_xlsx = client.post(f"/api/v1/courses/{course.id}/roster/import/", {"file": xlsx_file})
+    assert res_xlsx.status_code == 200
+    assert res_xlsx.json()["total"] == 3
+
+    # Malformed CSV missing Full Name column -> RFC 9457 400
+    bad_csv = SimpleUploadedFile("bad.csv", b"Student ID,Email\n123,x@y.com\n", content_type="text/csv")
+    res_bad = client.post(f"/api/v1/courses/{course.id}/roster/import/", {"file": bad_csv})
+    assert res_bad.status_code == 400
+    assert res_bad["Content-Type"] == "application/problem+json"
+
+
+@pytest.mark.django_db
+def test_tc_core_03_student_id_and_name_required():
+    prof = _create_lecturer("prof_id")
+    course, session = _create_course_and_session(prof, "ID101")
+    hw = HomeworkAssignment.objects.create(course=course, title="HW", prompt="Build")
+    client = Client()
+    token, _ = AttendanceTokenService.generate_token_and_pin(session)
+
+    # Missing student_name on check-in
+    r1 = client.post(
+        f"/api/v1/sessions/{session.session_code}/checkin/",
+        data=json.dumps({"student_id": "318920100", "student_name": "", "token": token}),
+        content_type="application/json",
+    )
+    assert r1.status_code == 422
+
+    # Missing student_id on Q&A
+    r2 = client.post(
+        f"/api/v1/sessions/{session.session_code}/comments/",
+        data=json.dumps({"student_id": "", "student_name": "Dana", "category": "QUESTION", "body": "Hi?"}),
+        content_type="application/json",
+    )
+    assert r2.status_code == 422
+
+    # Missing student_id on homework
+    r3 = client.post(
+        f"/api/v1/homework/{hw.id}/submit/",
+        data=json.dumps({"student_id": "", "student_name": "Dana", "code_content": "print(1)"}),
+        content_type="application/json",
+    )
+    assert r3.status_code == 422
+
+    # Valid passwordless check-in succeeds
+    r4 = client.post(
+        f"/api/v1/sessions/{session.session_code}/checkin/",
+        data=json.dumps({"student_id": "318920100", "student_name": "Dana Levi", "token": token}),
+        content_type="application/json",
+    )
+    assert r4.status_code == 201
+
+
+# ---------------------------------------------------------------------------
+# 2.2 Attendance & Photo Headcount Tests (TC-ATT-01 .. TC-ATT-05)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_tc_att_01_rolling_15s_qr_pin_and_grace_window():
+    prof = _create_lecturer("prof_tok")
+    _, session = _create_course_and_session(prof, "TOK1")
+
+    token_b100, pin_b100 = AttendanceTokenService.generate_token_and_pin(session, bucket=100)
+    token_b101, _ = AttendanceTokenService.generate_token_and_pin(session, bucket=101)
+    assert len(token_b100) == 12
+    assert len(pin_b100) == 4 and pin_b100.isdigit()
+    assert token_b100 != token_b101
+
+    svg = AttendanceTokenService.build_qr_svg(session, "https://smartclass.test", bucket=100)
+    assert "<svg" in svg
+
+    # 1505s -> bucket 100 (same bucket)
+    ok1, m1 = AttendanceTokenService.verify_token_or_pin(session, token_b100, timestamp=1505)
+    ok2, m2 = AttendanceTokenService.verify_token_or_pin(session, pin_b100, timestamp=1520)  # bucket 101 grace
+    # 1535s -> bucket 102 (expired)
+    ok3, _ = AttendanceTokenService.verify_token_or_pin(session, token_b100, timestamp=1535)
+    assert (ok1, m1) == (True, AttendanceRecord.CheckInMethod.QR_SCAN)
+    assert (ok2, m2) == (True, AttendanceRecord.CheckInMethod.MANUAL_PIN)
+    assert ok3 is False
+
+    # End-to-end API 401 when sending expired token
+    client = Client()
+    expired_res = client.post(
+        f"/api/v1/sessions/{session.session_code}/checkin/",
+        data=json.dumps({"student_id": "318920100", "student_name": "Dana", "token": "000000000000"}),
+        content_type="application/json",
+    )
+    assert expired_res.status_code == 401
+
+
+@pytest.mark.django_db
+def test_tc_att_02_roster_id_match_and_pending_queue():
+    prof = _create_lecturer("prof_match")
+    course, session = _create_course_and_session(prof, "MAT1")
+    token, pin = AttendanceTokenService.generate_token_and_pin(session)
+
+    # On roster (by ID even with punctuation difference) -> APPROVED
+    rec1 = AttendanceRegistrationService.register_check_in(
+        session, "318920100", "Dana L.", token
+    )
+    assert rec1.approval_status == AttendanceRecord.ApprovalStatus.APPROVED
+    assert rec1.not_on_roster is False
+
+    # Not on roster -> accepted as PENDING + flagged not_on_roster
+    rec2 = AttendanceRegistrationService.register_check_in(
+        session, "999888777", "WalkIn Student", pin
+    )
+    assert rec2.approval_status == AttendanceRecord.ApprovalStatus.PENDING
+    assert rec2.not_on_roster is True
+
+    rec3 = AttendanceRegistrationService.register_check_in(
+        session, "999888778", "Fake Student", token
+    )
+
+    client = Client()
+    client.force_login(prof)
+
+    # Approve rec2 and add to roster
+    r_app = client.patch(
+        f"/api/v1/attendance/{rec2.id}/moderate/",
+        data=json.dumps({"action": "approve", "add_to_roster": True}),
+        content_type="application/json",
+    )
+    assert r_app.status_code == 200
+    rec2.refresh_from_db()
+    assert rec2.approval_status == AttendanceRecord.ApprovalStatus.APPROVED
+    assert CourseRosterEntry.objects.filter(course=course, student_id="999888777").exists()
+
+    # Reject rec3
+    r_rej = client.patch(
+        f"/api/v1/attendance/{rec3.id}/moderate/",
+        data=json.dumps({"action": "reject"}),
+        content_type="application/json",
+    )
+    assert r_rej.status_code == 200
+    rec3.refresh_from_db()
+    assert rec3.approval_status == AttendanceRecord.ApprovalStatus.REJECTED
+
+
+@pytest.mark.django_db(transaction=True)
+def test_tc_att_03_device_lock_and_concurrent_duplicate_checkin():
+    prof = _create_lecturer("prof_lock")
+    _, session = _create_course_and_session(prof, "LCK1")
+    token, _ = AttendanceTokenService.generate_token_and_pin(session)
+
+    # Device lock cookie test
+    mobile = Client()
+    r1 = mobile.post(
+        f"/api/v1/sessions/{session.session_code}/checkin/",
+        data=json.dumps({"student_id": "318920100", "student_name": "Dana Levi", "token": token}),
+        content_type="application/json",
+    )
+    assert r1.status_code == 201
+    assert AttendanceRegistrationService.DEVICE_COOKIE_NAME in r1.cookies
+
+    r_buddy = mobile.post(
+        f"/api/v1/sessions/{session.session_code}/checkin/",
+        data=json.dumps({"student_id": "318920200", "student_name": "Noam Cohen", "token": token}),
+        content_type="application/json",
+    )
+    assert r_buddy.status_code == 409
+    assert r_buddy.json()["error_code"] == "DEVICE_LOCKED"
+
+    # Concurrency race test on identical (session, student_id) across threads
+    def _attempt(_idx: int) -> int:
+        connections.close_all()
+        try:
+            AttendanceRegistrationService.register_check_in(
+                session, "318920200", "Noam Cohen", token
+            )
+            return 201
+        except Exception as exc:
+            return getattr(exc, "status", 500)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(_attempt, range(20)))
+
+    assert results.count(201) == 1
+    assert results.count(409) == 19
+    assert AttendanceRecord.objects.filter(session=session, student_id="318920200").count() == 1
+
+
+@pytest.mark.django_db
+def test_tc_att_04_late_cutoff_and_manual_toggle():
+    prof = _create_lecturer("prof_late")
+    _, session = _create_course_and_session(prof, "LATE1")
+    t0 = session.started_at.timestamp()
+    tok_early, _ = AttendanceTokenService.generate_token_and_pin(
+        session, bucket=AttendanceTokenService.compute_bucket(t0 + 300)
+    )
+    tok_late, _ = AttendanceTokenService.generate_token_and_pin(
+        session, bucket=AttendanceTokenService.compute_bucket(t0 + 1200)
+    )
+
+    rec_early = AttendanceRegistrationService.register_check_in(
+        session, "318920100", "Dana Levi", tok_early, timestamp=t0 + 300
+    )
+    rec_late = AttendanceRegistrationService.register_check_in(
+        session, "318920200", "Noam Cohen", tok_late, timestamp=t0 + 1200
+    )
+    assert rec_early.status == AttendanceRecord.Status.PRESENT
+    assert rec_late.status == AttendanceRecord.Status.LATE
+
+    # Manual lecturer override on student 318920300 (currently ABSENT)
+    rec_man = AttendanceRegistrationService.set_manual_status(
+        session, "318920300", "יונתן צפניה", AttendanceRecord.Status.PRESENT
+    )
+    assert rec_man.status == AttendanceRecord.Status.PRESENT
+    assert rec_man.check_in_method == AttendanceRecord.CheckInMethod.LECTURER_MANUAL
+
+
+@pytest.mark.django_db
+def test_tc_att_05_photo_headcount_real_onnx_and_image_purge():
+    prof = _create_lecturer("prof_cv")
+    _, session = _create_course_and_session(prof, "CV1")
+    fixture_photo = pathlib.Path(__file__).resolve().parent / "fixtures" / "classroom_sample.jpg"
+    photo_bytes = fixture_photo.read_bytes()
+
+    client = Client()
+    client.force_login(prof)
+    upload = SimpleUploadedFile("class.jpg", photo_bytes, content_type="image/jpeg")
+    res = client.post(f"/api/v1/sessions/{session.session_code}/photo-headcount/", {"photo": upload})
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["detected_count"] > 0
+
+    session.refresh_from_db()
+    assert session.photo_headcount == payload["detected_count"]
+
+    # Manual adjustment
+    res_adj = client.post(
+        f"/api/v1/sessions/{session.session_code}/photo-headcount/",
+        data=json.dumps({"adjusted_count": 23}),
+        content_type="application/json",
+    )
+    assert res_adj.status_code == 200
+    session.refresh_from_db()
+    assert session.effective_headcount() == 23
+    assert session.qr_vs_photo_gap() == 23
+
+    # Corrupt image -> 422 UNREADABLE_PHOTO
+    bad_upload = SimpleUploadedFile("bad.jpg", b"not-an-image", content_type="image/jpeg")
+    res_bad = client.post(f"/api/v1/sessions/{session.session_code}/photo-headcount/", {"photo": bad_upload})
+    assert res_bad.status_code == 422
+    assert res_bad.json()["error_code"] == "UNREADABLE_PHOTO"
+
+
+# ---------------------------------------------------------------------------
+# 2.3 Online & Exportable Spreadsheet Tests (TC-XLS-01 .. TC-XLS-03)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_tc_xls_01_online_search_filter_and_inline_moderation():
+    prof = _create_lecturer("prof_tbl")
+    _, session = _create_course_and_session(prof, "TBL1")
+    tok, _ = AttendanceTokenService.generate_token_and_pin(session)
+    AttendanceRegistrationService.register_check_in(session, "318920100", "Dana Levi", tok)
+    AttendanceRegistrationService.register_check_in(session, "888888888", "Guest One", tok)
+
+    client = Client()
+    client.force_login(prof)
+
+    res_search = client.get(f"/api/v1/sessions/{session.session_code}/live-state/?q=יונתן")
+    assert res_search.status_code == 200
+    names = [r["student_name"] for r in res_search.json()["attendance_rows"]]
+    assert names == ["יונתן צפניה"]
+
+    res_filter = client.get(f"/api/v1/sessions/{session.session_code}/live-state/?filter=not_on_roster")
+    assert [r["student_id"] for r in res_filter.json()["attendance_rows"]] == ["888888888"]
+
+
+@pytest.mark.django_db
+def test_tc_xls_02_per_lecture_and_course_matrix_exports():
+    prof = _create_lecturer("prof_exp")
+    course, s1 = _create_course_and_session(prof, "EXP1")
+    s2 = LectureSession.objects.create(course=course, session_code="L_EXP2", title="Lecture 02")
+    AttendanceRegistrationService.set_manual_status(s1, "318920100", "Dana Levi", "PRESENT")
+    AttendanceRegistrationService.set_manual_status(s1, "318920300", "יונתן צפניה", "PRESENT")
+    AttendanceRegistrationService.set_manual_status(s2, "318920100", "Dana Levi", "LATE")
+
+    client = Client()
+    client.force_login(prof)
+
+    csv_resp = client.get(f"/api/v1/sessions/{s1.session_code}/export/csv/")
+    assert csv_resp.status_code == 200
+    csv_text = csv_resp.content.decode("utf-8")
+    assert csv_text.startswith("\ufeff")
+    assert "יונתן צפניה" in csv_text
+
+    matrix_xlsx = client.get(f"/api/v1/courses/{course.id}/export-matrix/xlsx/")
+    assert matrix_xlsx.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(matrix_xlsx.content))
+    ws = wb.active
+    rows = list(ws.iter_rows(values_only=True))
+    dana_row = next(r for r in rows if r[0] == "318920100")
+    assert dana_row[-1] == "100.0%"
+
+
+@pytest.mark.django_db
+def test_tc_xls_03_export_pending_flag_rejected_omission_and_photo_gap():
+    prof = _create_lecturer("prof_gap")
+    _, session = _create_course_and_session(prof, "GAP1")
+    tok, _ = AttendanceTokenService.generate_token_and_pin(session)
+    AttendanceRegistrationService.register_check_in(session, "318920100", "Dana Levi", tok)
+    AttendanceRegistrationService.register_check_in(session, "900000001", "Pending Guest", tok)
+    rej = AttendanceRegistrationService.register_check_in(session, "900000002", "Rejected Guy", tok)
+    AttendanceRegistrationService.moderate_pending(rej, approve=False)
+    PhotoHeadcountService.adjust_headcount(session, 24)
+
+    xlsx_bytes = SpreadsheetExportService.export_session_xlsx(session)
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes))
+    ws = wb.active
+    flat_text = "\n".join(str(cell) for row in ws.iter_rows(values_only=True) for cell in row if cell is not None)
+    assert "Pending Approval (Not on Roster)" in flat_text
+    assert "Rejected Guy" not in flat_text
+    assert "Photo Headcount" in flat_text
+    assert "24" in flat_text
+    assert "QR vs. Photo Match Gap" in flat_text
+
+
+# ---------------------------------------------------------------------------
+# 2.4 Q&A & Sequential Polls Tests (TC-QA-01 .. TC-POLL-03)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_tc_qa_01_tagged_comments_and_peer_anonymity():
+    prof = _create_lecturer("prof_qa1")
+    _, session = _create_course_and_session(prof, "QA1")
+    ClassroomInteractionService.post_comment(
+        session, "318920100", "Dana Levi", "QUESTION", "Secret question?", is_anonymous_to_peers=True
+    )
+    ClassroomInteractionService.post_comment(
+        session, "318920200", "Noam Cohen", "SUGGESTION", "Use bigger font.", is_anonymous_to_peers=False
+    )
+
+    anon_client = Client()
+    stu_data = anon_client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    authors_stu = {c["body"]: c["author_display"] for c in stu_data["comments"]}
+    assert authors_stu["Secret question?"] == "Anonymous Peer"
+    assert "Dana Levi" not in authors_stu["Secret question?"]
+    assert authors_stu["Use bigger font."] == "Noam Cohen"
+
+    prof_client = Client()
+    prof_client.force_login(prof)
+    lec_data = prof_client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    authors_lec = {c["body"]: c["author_display"] for c in lec_data["comments"]}
+    assert authors_lec["Secret question?"] == "Dana Levi (318920100)"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_tc_qa_02_replies_resolution_pin_and_concurrent_upvotes():
+    prof = _create_lecturer("prof_qa2")
+    _, session = _create_course_and_session(prof, "QA2")
+    comment = ClassroomInteractionService.post_comment(
+        session, "318920100", "Dana Levi", "QUESTION", "Need clarification"
+    )
+    ClassroomInteractionService.post_reply(
+        comment, "LECTURER", str(prof.id), "Prof A", "Here is the answer."
+    )
+    assert comment.replies.count() == 1
+
+    prof_client = Client()
+    prof_client.force_login(prof)
+    prof_client.patch(
+        f"/api/v1/comments/{comment.id}/moderate/",
+        data=json.dumps({"action": "resolve"}),
+        content_type="application/json",
+    )
+    prof_client.patch(
+        f"/api/v1/comments/{comment.id}/moderate/",
+        data=json.dumps({"action": "pin"}),
+        content_type="application/json",
+    )
+    comment.refresh_from_db()
+    assert comment.is_resolved is True
+    assert comment.is_pinned is True
+
+    def _up(_idx: int) -> int:
+        connections.close_all()
+        val = ClassroomInteractionService.upvote_comment(comment.id)
+        connections.close_all()
+        return val
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        list(pool.map(_up, range(25)))
+
+    comment.refresh_from_db()
+    assert comment.upvotes == 25
+
+
+@pytest.mark.django_db
+def test_tc_qa_03_live_to_offline_continuity():
+    prof = _create_lecturer("prof_qa3")
+    _, session = _create_course_and_session(prof, "QA3")
+    c_client = Client()
+
+    live_state = c_client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert live_state["qa_mode"] == "LIVE"
+
+    session.close_session()
+    offline_state = c_client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert offline_state["qa_mode"] == "OFFLINE"
+
+    post_after = c_client.post(
+        f"/api/v1/sessions/{session.session_code}/comments/",
+        data=json.dumps({"student_id": "318920100", "student_name": "Dana Levi", "category": "QUESTION", "body": "Async HW question?"}),
+        content_type="application/json",
+    )
+    assert post_after.status_code == 201
+    assert post_after.json()["session_mode"] == "OFFLINE"
+
+
+@pytest.mark.django_db
+def test_tc_poll_01_presets_and_custom_survey_validation():
+    prof = _create_lecturer("prof_pol1")
+    _, session = _create_course_and_session(prof, "POL1")
+    client = Client()
+    client.force_login(prof)
+
+    r_preset = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps({"preset_type": "UNDERSTANDING"}),
+        content_type="application/json",
+    )
+    assert r_preset.status_code == 201
+    assert len(r_preset.json()["options"]) == 4
+
+    r_bad1 = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps({"preset_type": "CUSTOM", "question": "Too few?", "options": ["Only 1"]}),
+        content_type="application/json",
+    )
+    assert r_bad1.status_code == 422
+
+    r_bad6 = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps({"preset_type": "CUSTOM", "question": "Too many?", "options": ["1", "2", "3", "4", "5", "6"]}),
+        content_type="application/json",
+    )
+    assert r_bad6.status_code == 422
+
+
+@pytest.mark.django_db
+def test_tc_poll_02_single_active_poll_and_history():
+    prof = _create_lecturer("prof_pol2")
+    _, session = _create_course_and_session(prof, "POL2")
+    p1 = ClassroomInteractionService.launch_poll(session, preset_type="YESNO", question="Clear?")
+    p2 = ClassroomInteractionService.launch_poll(session, preset_type="PACE")
+    p1.refresh_from_db()
+    assert p1.is_active is False
+    assert p2.is_active is True
+
+    state = Client().get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert state["active_poll"]["id"] == p2.id
+    assert [hp["id"] for hp in state["poll_history"]] == [p1.id]
+
+
+@pytest.mark.django_db
+def test_tc_poll_03_blind_pre_vote_and_single_vote_enforcement():
+    prof = _create_lecturer("prof_pol3")
+    _, session = _create_course_and_session(prof, "POL3")
+    poll = ClassroomInteractionService.launch_poll(session, preset_type="YESNO", question="Ready?")
+    yes_opt = poll.options.first()
+    stu_client = Client()
+
+    # Before voting: tallies hidden
+    pre = stu_client.get(f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920100").json()
+    assert pre["active_poll"]["results_visible"] is False
+    assert pre["active_poll"]["options"][0]["vote_count"] is None
+
+    # Vote succeeds and unlocks results
+    v1 = stu_client.post(
+        f"/api/v1/polls/{poll.id}/vote/",
+        data=json.dumps({"student_id": "318920100", "option_id": yes_opt.id}),
+        content_type="application/json",
+    )
+    assert v1.status_code == 201
+    assert v1.json()["results_visible"] is True
+    assert v1.json()["options"][0]["percentage"] == 100.0
+
+    # Duplicate vote rejected with 409
+    v2 = stu_client.post(
+        f"/api/v1/polls/{poll.id}/vote/",
+        data=json.dumps({"student_id": "318920100", "option_id": yes_opt.id}),
+        content_type="application/json",
+    )
+    assert v2.status_code == 409
+    assert PollVote.objects.filter(poll=poll, student_id="318920100").count() == 1
+
+
+# ---------------------------------------------------------------------------
+# 2.5 Gemini AI Tests (TC-AI-SUM-01 .. TC-AI-HW-03)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_tc_ai_sum_01_and_02_gemini_multi_format_temp_purge_and_503(settings):
+    prof = _create_lecturer("prof_ai1")
+    _, session = _create_course_and_session(prof, "AI1")
+    client = Client()
+    client.force_login(prof)
+
+    # 1. Fail-fast 503 when GEMINI_API_KEY is unset (verifying zero mock fallback)
+    settings.GEMINI_API_KEY = ""
+    res_503 = client.post(
+        f"/api/v1/sessions/{session.session_code}/summary/draft/",
+        data=json.dumps({"transcript": "Sample transcript text"}),
+        content_type="application/json",
+    )
+    assert res_503.status_code == 503
+    assert res_503.json()["error_code"] == "GEMINI_UNAVAILABLE"
+
+    # 2. Success with mocked google-genai client on .mp4 upload & temp purge
+    settings.GEMINI_API_KEY = "test-gemini-key"
+    mock_json = json.dumps(
+        {
+            "executive_summary": "Covered OOP architecture and PostgreSQL ACID.",
+            "key_concepts": ["Single Responsibility", "UniqueConstraint"],
+            "topic_timeline": ["00:00 Intro", "15:00 Design Patterns"],
+            "action_items": ["Review EDD diagrams"],
+        }
+    )
+    mock_client = MagicMock()
+    mock_client.files.upload.return_value = SimpleNamespace(name="files/temp123")
+    mock_client.models.generate_content.return_value = SimpleNamespace(text=mock_json)
+
+    with patch("classroom.services.gemini_ai.GeminiAIService._get_client", return_value=mock_client):
+        mp4_file = SimpleUploadedFile("lecture.mp4", b"fake-mp4-binary", content_type="video/mp4")
+        res_ok = client.post(
+            f"/api/v1/sessions/{session.session_code}/summary/draft/",
+            {"file": mp4_file},
+        )
+    assert res_ok.status_code == 200
+    assert res_ok.json()["summary_status"] == "DRAFT"
+    assert len(list(pathlib.Path(tempfile.gettempdir()).glob("smartclass_media_*"))) == 0
+
+
+@pytest.mark.django_db
+def test_tc_ai_sum_03_draft_publish_visibility_gate(settings):
+    prof = _create_lecturer("prof_ai2")
+    _, session = _create_course_and_session(prof, "AI2")
+    settings.GEMINI_API_KEY = "test-key"
+
+    mock_json = json.dumps(
+        {
+            "executive_summary": "Initial draft summary",
+            "key_concepts": ["KISS"],
+            "topic_timeline": ["00:00 Start"],
+            "action_items": ["Read docs"],
+        }
+    )
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = SimpleNamespace(text=mock_json)
+
+    prof_client = Client()
+    prof_client.force_login(prof)
+    with patch("classroom.services.gemini_ai.GeminiAIService._get_client", return_value=mock_client):
+        prof_client.post(
+            f"/api/v1/sessions/{session.session_code}/summary/draft/",
+            data=json.dumps({"transcript": "Lecture text"}),
+            content_type="application/json",
+        )
+
+    # Hidden from student while DRAFT
+    stu_before = Client().get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert stu_before["summary_status"] == "DRAFT"
+    assert stu_before["published_summary"] is None
+
+    # Lecturer edits & publishes
+    edited = {
+        "executive_summary": "Edited final summary",
+        "key_concepts": ["KISS", "SOLID"],
+        "topic_timeline": ["00:00 Start"],
+        "action_items": ["Complete Ex2"],
+    }
+    res_pub = prof_client.post(
+        f"/api/v1/sessions/{session.session_code}/summary/publish/",
+        data=json.dumps({"video_summary_draft": edited}),
+        content_type="application/json",
+    )
+    assert res_pub.status_code == 200
+
+    stu_after = Client().get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert stu_after["summary_status"] == "PUBLISHED"
+    assert stu_after["published_summary"]["executive_summary"] == "Edited final summary"
+
+
+@pytest.mark.django_db
+def test_tc_ai_hw_01_dual_submission_and_github_filter():
+    prof = _create_lecturer("prof_hw1")
+    course, _ = _create_course_and_session(prof, "HW1")
+    hw = HomeworkAssignment.objects.create(course=course, title="OOP HW", prompt="Build services")
+
+    stu_client = Client()
+    r_git = stu_client.post(
+        f"/api/v1/homework/{hw.id}/submit/",
+        data=json.dumps(
+            {
+                "student_id": "318920100",
+                "student_name": "Dana Levi",
+                "github_url": "https://github.com/student/good-repo",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert r_git.status_code == 201
+
+    r_txt = stu_client.post(
+        f"/api/v1/homework/{hw.id}/submit/",
+        data=json.dumps(
+            {
+                "student_id": "318920200",
+                "student_name": "Noam Cohen",
+                "code_content": "class Service:\n    pass\n",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert r_txt.status_code == 201
+
+    zip_bytes = _build_mock_zip_bytes(
+        {
+            "main.py": b"print('hello world')",
+            "node_modules/pkg/index.js": b"ignored vendor",
+            "assets/logo.png": b"\x89PNG\r\n\x1a\n\x00binary",
+        }
+    )
+    meta_200 = SimpleNamespace(status_code=200, json=lambda: {"default_branch": "main"})
+    zip_200 = SimpleNamespace(status_code=200, content=zip_bytes)
+    meta_404 = SimpleNamespace(status_code=404, json=lambda: {})
+
+    with patch("classroom.services.github_repo.httpx.Client") as mock_http:
+        inst = mock_http.return_value.__enter__.return_value
+        inst.get.side_effect = [meta_200, zip_200, meta_404]
+        sources = GitHubRepoService.fetch_public_repo_sources("https://github.com/student/good-repo")
+        assert "main.py" in sources
+        assert "node_modules" not in sources
+        assert "logo.png" not in sources
+
+        with pytest.raises(Exception) as exc_info:
+            GitHubRepoService.fetch_public_repo_sources("https://github.com/student/missing-repo")
+        assert exc_info.value.status == 404
+
+
+@pytest.mark.django_db
+def test_tc_ai_hw_02_and_03_batch_0_to_100_grading_and_privacy_isolation(settings):
+    prof = _create_lecturer("prof_hw2")
+    course, _ = _create_course_and_session(prof, "HW2")
+    hw = HomeworkAssignment.objects.create(course=course, title="Final OOP", prompt="Design modular API")
+
+    HomeworkSubmission.objects.create(
+        assignment=hw,
+        student_id="318920100",
+        student_name="Dana Levi",
+        submission_type=HomeworkSubmission.SubmissionType.GITHUB_URL,
+        github_url="https://github.com/dana/oop-solution",
+    )
+    HomeworkSubmission.objects.create(
+        assignment=hw,
+        student_id="318920200",
+        student_name="Noam Cohen",
+        submission_type=HomeworkSubmission.SubmissionType.FILE_OR_TEXT,
+        code_content="def f(): return 1",
+    )
+
+    settings.GEMINI_API_KEY = "test-key"
+    mock_batch_json = json.dumps(
+        {
+            "cohort_summary": "Strong service separation across top quartile; minor error-handling gaps.",
+            "reviews": [
+                {
+                    "student_id": "318920100",
+                    "score": 92,
+                    "qualitative_feedback": "Excellent layered OOP architecture with clear tests.",
+                    "anonymized_peer_insight": "Your separation of concerns placed in the top 25% of the cohort.",
+                },
+                {
+                    "student_id": "318920200",
+                    "score": 68,
+                    "qualitative_feedback": "Functional baseline, but missing domain classes and validation.",
+                    "anonymized_peer_insight": "70% of the cohort included dedicated validation helpers.",
+                },
+            ],
+        }
+    )
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = SimpleNamespace(text=mock_batch_json)
+
+    prof_client = Client()
+    prof_client.force_login(prof)
+    with patch(
+        "classroom.services.github_repo.GitHubRepoService.fetch_public_repo_sources",
+        return_value="=== FILE: app.py ===\nclass CleanService: pass\n",
+    ), patch("classroom.services.gemini_ai.GeminiAIService._get_client", return_value=mock_client):
+        res_batch = prof_client.post(f"/api/v1/homework/{hw.id}/analyze/")
+
+    assert res_batch.status_code == 200
+    batch_data = res_batch.json()
+    assert batch_data["cohort_summary"]["average_score"] == 80.0
+    assert len(batch_data["submissions"]) == 2
+
+    # Privacy isolation: Dana's review contains ZERO trace of Noam or Noam's code/score
+    res_dana = Client().get(f"/api/v1/homework/{hw.id}/my-review/?student_id=318920100")
+    assert res_dana.status_code == 200
+    body_text = res_dana.content.decode("utf-8")
+    dana_json = res_dana.json()
+    assert dana_json["score"] == 92
+    assert "Noam Cohen" not in body_text
+    assert "318920200" not in body_text
+    assert "68" not in body_text
+
+
+# ---------------------------------------------------------------------------
+# 2.6 Non-Functional Verification (TC-NFR-01 .. TC-NFR-02)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_tc_nfr_01_concurrency_burst_and_bilingual_utf8():
+    prof = _create_lecturer("prof_nfr1")
+    _, session = _create_course_and_session(prof, "NFR1")
+    tok, _ = AttendanceTokenService.generate_token_and_pin(session)
+    poll = ClassroomInteractionService.launch_poll(session, preset_type="ABCD")
+    opt_a = poll.options.first()
+
+    def _checkin_and_vote(idx: int) -> tuple[int, int]:
+        connections.close_all()
+        sid = f"91000{idx:04d}"
+        try:
+            AttendanceRegistrationService.register_check_in(
+                session, sid, f"סטודנט {idx}", tok
+            )
+            r_c = 201
+        except Exception:
+            r_c = 409
+        try:
+            ClassroomInteractionService.cast_vote(poll, opt_a.id, sid)
+            r_v = 201
+        except Exception:
+            r_v = 409
+        connections.close_all()
+        return r_c, r_v
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        outcomes = list(pool.map(_checkin_and_vote, range(40)))
+
+    assert sum(1 for c, _ in outcomes if c == 201) == 40
+    assert sum(1 for _, v in outcomes if v == 201) == 40
+    opt_a.refresh_from_db()
+    assert opt_a.vote_count == 40
+
+
+@pytest.mark.django_db
+def test_tc_nfr_02_rfc9457_errors_and_healthz():
+    client = Client()
+    hz = client.get("/healthz/")
+    assert hz.status_code == 200
+    assert hz.json()["database"] == "postgresql"
+
+    err = client.get("/api/v1/sessions/NOPE99/live-state/")
+    assert err.status_code == 404
+    assert err["Content-Type"] == "application/problem+json"
+    body = err.json()
+    for key in ("type", "title", "status", "detail", "error_code"):
+        assert key in body
+
+
+@pytest.mark.django_db
+def test_home_hides_live_sessions_and_joins_by_code_only():
+    prof = _create_lecturer("prof_home")
+    _, session = _create_course_and_session(prof, "SECR1")
+
+    client = Client()
+    home_resp = client.get("/")
+    assert home_resp.status_code == 200
+    html = home_resp.content.decode("utf-8")
+    assert session.session_code not in html
+    assert session.title not in html
+
+    bad_post = client.post("/", {"session_code": "WRONG99"})
+    assert bad_post.status_code == 200
+    assert "was not found" in bad_post.content.decode("utf-8")
+
+    ok_post = client.post("/", {"session_code": session.session_code.lower()})
+    assert ok_post.status_code == 302
+    assert ok_post["Location"] == f"/s/{session.session_code}/"
+
+
+@pytest.mark.django_db
+def test_teacher_self_registration_disabled():
+    client = Client()
+    assert "/accounts/register/" not in client.get("/").content.decode("utf-8")
+    assert "/accounts/register/" not in client.get("/accounts/login/").content.decode("utf-8")
+
+    before = User.objects.count()
+    assert client.get("/accounts/register/").status_code == 403
+    assert client.post("/accounts/register/", {"username": "rogue", "password": "Password123!"}).status_code == 403
+    assert User.objects.count() == before
+
+
+@pytest.mark.django_db
+def test_new_course_starts_empty_duplicate_rejected_and_manual_roster_crud():
+    prof = _create_lecturer("prof_roster_crud")
+    other = _create_lecturer("other_roster_crud")
+    client = Client()
+    client.force_login(prof)
+
+    # 1. Creating a brand-new course starts with 0 students
+    res_new = client.post(
+        "/lecturer/",
+        {"code": "SE201", "title": "Software Architecture", "semester": "2026-A"},
+    )
+    assert res_new.status_code == 302
+    course = Course.objects.get(lecturer=prof, code="SE201", semester="2026-A")
+    assert course.roster_count() == 0
+
+    # 2. Duplicate (code, semester) shows validation error instead of silently hijacking
+    res_dup = client.post(
+        "/lecturer/",
+        {"code": "SE201", "title": "Different Title", "semester": "2026-A"},
+    )
+    assert res_dup.status_code == 200
+    assert "already exists" in res_dup.content.decode("utf-8")
+
+    # 3. Manual Add (POST), duplicate ID -> 409, Edit (PATCH), Search (GET), Delete (DELETE), Clear
+    r_add = client.post(
+        f"/api/v1/courses/{course.id}/roster/",
+        data=json.dumps({"student_id": "201112222", "full_name": "נועה כהן", "email": "noa@uni.edu"}),
+        content_type="application/json",
+    )
+    assert r_add.status_code == 201
+    entry_id = r_add.json()["entry"]["id"]
+    assert r_add.json()["entry"]["added_via"] == "MANUAL_ENTRY"
+    assert r_add.json()["total"] == 1
+
+    r_add_dup = client.post(
+        f"/api/v1/courses/{course.id}/roster/",
+        data=json.dumps({"student_id": "201112222", "full_name": "Duplicate ID"}),
+        content_type="application/json",
+    )
+    assert r_add_dup.status_code == 409
+
+    r_add2 = client.post(
+        f"/api/v1/courses/{course.id}/roster/",
+        data=json.dumps({"student_id": "203334444", "full_name": "Avi Mizrahi"}),
+        content_type="application/json",
+    )
+    assert r_add2.status_code == 201
+
+    r_patch = client.patch(
+        f"/api/v1/courses/{course.id}/roster/{entry_id}/",
+        data=json.dumps({"student_id": "201119999", "full_name": "נועה כהן-לוי", "email": "noal@uni.edu"}),
+        content_type="application/json",
+    )
+    assert r_patch.status_code == 200
+    assert r_patch.json()["entry"]["student_id"] == "201119999"
+    assert r_patch.json()["entry"]["full_name"] == "נועה כהן-לוי"
+
+    # Cross-teacher isolation -> 403
+    other_client = Client()
+    other_client.force_login(other)
+    assert other_client.get(f"/api/v1/courses/{course.id}/roster/").status_code == 403
+    assert other_client.delete(f"/api/v1/courses/{course.id}/roster/{entry_id}/").status_code == 403
+
+    r_search = client.get(f"/api/v1/courses/{course.id}/roster/?q=Mizrahi")
+    assert [e["student_id"] for e in r_search.json()["entries"]] == ["203334444"]
+
+    r_del = client.delete(f"/api/v1/courses/{course.id}/roster/{entry_id}/")
+    assert r_del.status_code == 200
+    assert r_del.json()["total"] == 1
+
+    r_clr = client.post(f"/api/v1/courses/{course.id}/roster/clear/")
+    assert r_clr.status_code == 200
+    assert r_clr.json()["deleted_count"] == 1
+    assert course.roster_count() == 0
+
+    # 4. Delete course
+    res_dc = client.post(f"/lecturer/courses/{course.id}/delete/")
+    assert res_dc.status_code == 302
+    assert not Course.objects.filter(pk=course.id).exists()
+
+
+def _build_mock_pptx_bytes(slides_spec: list[tuple[str, str, str]]) -> bytes:
+    from pptx import Presentation
+
+    prs = Presentation()
+    layout = prs.slide_layouts[1]
+    for title, body, notes in slides_spec:
+        slide = prs.slides.add_slide(layout)
+        slide.shapes.title.text = title
+        slide.placeholders[1].text = body
+        if notes:
+            slide.notes_slide.notes_text_frame.text = notes
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+@pytest.mark.django_db
+def test_create_homework_with_pdf_and_pptx_documents(settings):
+    prof = _create_lecturer("prof_doc")
+    other = _create_lecturer("other_doc")
+    course, session = _create_course_and_session(prof, "DOC101")
+
+    client = Client()
+    client.force_login(prof)
+
+    # 1. Missing both prompt and document -> rejected
+    r_empty = client.post(
+        f"/lecturer/courses/{course.id}/homework/create/",
+        {"title": "Empty HW", "prompt": ""},
+    )
+    assert r_empty.status_code == 302
+    assert HomeworkAssignment.objects.filter(course=course).count() == 0
+
+    # 2. Unsupported extension -> rejected
+    bad_file = SimpleUploadedFile("malware.exe", b"MZ...", content_type="application/octet-stream")
+    r_bad = client.post(
+        f"/lecturer/courses/{course.id}/homework/create/",
+        {"title": "Bad File HW", "prompt": "", "assignment_file": bad_file},
+    )
+    assert r_bad.status_code == 302
+    assert HomeworkAssignment.objects.filter(course=course).count() == 0
+
+    # 3. Create assignment with ONLY a PowerPoint deck (.pptx) — no written prompt
+    pptx_bytes = _build_mock_pptx_bytes(
+        [
+            ("Exercise 3: Design Patterns", "Implement Strategy and Observer patterns.", "Check UML clarity"),
+            ("Grading Breakdown", "60% architecture, 40% unit tests", ""),
+        ]
+    )
+    pptx_upload = SimpleUploadedFile(
+        "ex3_slides.pptx",
+        pptx_bytes,
+        content_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    )
+    r_create = client.post(
+        f"/lecturer/courses/{course.id}/homework/create/",
+        {"title": "Ex3 Design Patterns", "prompt": "", "assignment_file": pptx_upload},
+    )
+    assert r_create.status_code == 302
+    hw = HomeworkAssignment.objects.get(course=course, title="Ex3 Design Patterns")
+    assert hw.has_attachment
+    assert hw.attachment_name == "ex3_slides.pptx"
+    assert "[Slide 1]" in hw.attachment_extracted_text
+    assert "Strategy and Observer" in hw.attachment_extracted_text
+    assert "[Speaker Notes]" in hw.attachment_extracted_text
+    assert "60% architecture" in hw.attachment_extracted_text
+
+    # Student portal & public attachment download
+    stu_client = Client()
+    r_portal = stu_client.get(f"/s/{session.session_code}/")
+    assert r_portal.status_code == 200
+    assert "ex3_slides.pptx" in r_portal.content.decode("utf-8")
+
+    r_hw_page = stu_client.get(f"/homework/{hw.id}/student/")
+    assert r_hw_page.status_code == 200
+    assert "ex3_slides.pptx" in r_hw_page.content.decode("utf-8")
+
+    r_dl = stu_client.get(f"/homework/{hw.id}/attachment/")
+    assert r_dl.status_code == 200
+    assert r_dl["X-Content-Type-Options"] == "nosniff"
+    assert r_dl["Content-Disposition"].startswith("attachment;")
+    assert r_dl.content == pptx_bytes
+
+    # Cross-teacher cannot overwrite attachment
+    other_client = Client()
+    other_client.force_login(other)
+    r_forbidden = other_client.post(
+        f"/lecturer/homework/{hw.id}/attachment/",
+        {"action": "remove"},
+    )
+    assert r_forbidden.status_code == 404
+
+    # Cannot remove sole document when prompt is empty
+    r_cant_remove = client.post(
+        f"/lecturer/homework/{hw.id}/attachment/",
+        {"action": "remove"},
+    )
+    assert r_cant_remove.status_code == 302
+    hw.refresh_from_db()
+    assert hw.has_attachment
+
+    # 4. Replace with PDF document -> inline viewable + passed to Gemini as PDF Part
+    minimal_pdf = (
+        b"%PDF-1.4\n1 0 obj<<>>endobj\n"
+        b"trailer<<>>\n%%EOF\n"
+    )
+    pdf_upload = SimpleUploadedFile("assignment_3.pdf", minimal_pdf, content_type="application/pdf")
+    r_replace = client.post(
+        f"/lecturer/homework/{hw.id}/attachment/",
+        {"assignment_file": pdf_upload},
+    )
+    assert r_replace.status_code == 302
+    hw.refresh_from_db()
+    assert hw.is_pdf_attachment
+    assert hw.attachment_name == "assignment_3.pdf"
+
+    r_inline = stu_client.get(f"/homework/{hw.id}/attachment/")
+    assert r_inline.status_code == 200
+    assert r_inline["Content-Type"] == "application/pdf"
+    assert r_inline["Content-Disposition"].startswith("inline;")
+
+    r_force_dl = stu_client.get(f"/homework/{hw.id}/attachment/?download=1")
+    assert r_force_dl["Content-Disposition"].startswith("attachment;")
+
+    # Verify batch AI grading sends PDF Part when evaluating cohort
+    HomeworkSubmission.objects.create(
+        assignment=hw,
+        student_id="318920100",
+        student_name="Dana Levi",
+        submission_type=HomeworkSubmission.SubmissionType.FILE_OR_TEXT,
+        code_content="class Strategy: pass",
+    )
+    settings.GEMINI_API_KEY = "test-key"
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = SimpleNamespace(
+        text=json.dumps(
+            {
+                "cohort_summary": "Good adherence to attached PDF spec.",
+                "reviews": [
+                    {
+                        "student_id": "318920100",
+                        "score": 88,
+                        "qualitative_feedback": "Matches PDF requirements cleanly.",
+                        "anonymized_peer_insight": "Above median compared to peers.",
+                    }
+                ],
+            }
+        )
+    )
+    with patch("classroom.services.gemini_ai.GeminiAIService._get_client", return_value=mock_client):
+        res_analyze = client.post(f"/api/v1/homework/{hw.id}/analyze/")
+    assert res_analyze.status_code == 200
+    call_contents = mock_client.models.generate_content.call_args.kwargs["contents"]
+    assert isinstance(call_contents, list) and len(call_contents) == 2

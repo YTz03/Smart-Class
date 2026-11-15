@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Smart Class{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <style>
+    :root {
+      --sc-bg: #f1f5f9;
+      --sc-surface: #ffffff;
+      --sc-surface-subtle: #f8fafc;
+      --sc-border: #e2e8f0;
+      --sc-ink: #0f172a;
+      --sc-muted: #64748b;
+      --sc-primary: #4f46e5;
+      --sc-primary-hover: #4338ca;
+      --sc-primary-soft: rgba(79, 70, 229, 0.1);
+      --sc-success: #059669;
+      --sc-success-soft: rgba(5, 150, 105, 0.12);
+      --sc-warning: #d97706;
+      --sc-warning-soft: rgba(217, 119, 6, 0.14);
+      --sc-danger: #dc2626;
+      --sc-danger-soft: rgba(220, 38, 38, 0.12);
+      --sc-info: #0284c7;
+      --sc-info-soft: rgba(2, 132, 199, 0.12);
+      --sc-radius: 0.9rem;
+      --sc-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 28px -8px rgba(15, 23, 42, 0.07);
+    }
+
+    html, body {
+      min-height: 100%;
+    }
+
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--sc-bg);
+      background-image:
+        radial-gradient(at 0% 0%, rgba(79, 70, 229, 0.06) 0px, transparent 50%),
+        radial-gradient(at 100% 0%, rgba(14, 165, 233, 0.06) 0px, transparent 45%);
+      color: var(--sc-ink);
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .font-mono, code {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    code {
+      background: #f1f5f9;
+      color: #334155;
+      padding: 0.15rem 0.42rem;
+      border-radius: 0.375rem;
+      font-size: 0.85em;
+      border: 1px solid #e2e8f0;
+    }
+
+    /* Glassmorphic Topbar */
+    .sc-navbar {
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 4px 20px rgba(2, 6, 23, 0.14);
+    }
+
+    .sc-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      color: #fff;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-size: 1.1rem;
+      text-decoration: none;
+    }
+    .sc-brand:hover { color: #e0e7ff; }
+
+    .sc-brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #6366f1 0%, #0ea5e9 100%);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.38);
+    }
+
+    /* Cards & Surfaces */
+    .card {
+      background: var(--sc-surface);
+      border-radius: var(--sc-radius);
+      border: 1px solid var(--sc-border);
+      box-shadow: var(--sc-shadow);
+    }
+
+    .sc-card-hover {
+      transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+    }
+    .sc-card-hover:hover {
+      transform: translateY(-2px);
+      border-color: #cbd5e1;
+      box-shadow: 0 4px 10px rgba(15, 23, 42, 0.06), 0 16px 32px -10px rgba(15, 23, 42, 0.11);
+    }
+
+    .sc-hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #1e1b4b 100%);
+      color: #fff;
+      border-radius: 1.15rem;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 18px 40px -16px rgba(15, 23, 42, 0.45);
+    }
+
+    .sc-section-header {
+      background: var(--sc-surface);
+      border: 1px solid var(--sc-border);
+      border-radius: var(--sc-radius);
+      padding: 1.25rem 1.5rem;
+      box-shadow: var(--sc-shadow);
+    }
+
+    /* Buttons */
+    .btn {
+      font-weight: 600;
+      border-radius: 0.6rem;
+      letter-spacing: -0.01em;
+      transition: all 0.15s ease;
+    }
+    .btn-primary {
+      background-color: var(--sc-primary);
+      border-color: var(--sc-primary);
+    }
+    .btn-primary:hover, .btn-primary:focus {
+      background-color: var(--sc-primary-hover);
+      border-color: var(--sc-primary-hover);
+    }
+    .btn-outline-primary {
+      color: var(--sc-primary);
+      border-color: #c7d2fe;
+    }
+    .btn-outline-primary:hover {
+      background-color: var(--sc-primary);
+      border-color: var(--sc-primary);
+      color: #fff;
+    }
+
+    /* Forms */
+    .form-control, .form-select {
+      border-radius: 0.6rem;
+      border-color: #cbd5e1;
+      padding: 0.56rem 0.85rem;
+      font-size: 0.94rem;
+    }
+    .form-control-sm, .form-select-sm {
+      border-radius: 0.5rem;
+      padding: 0.42rem 0.7rem;
+      font-size: 0.86rem;
+    }
+    .form-control:focus, .form-select:focus {
+      border-color: var(--sc-primary);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+    }
+
+    /* Style Django form.as_p cleanly */
+    .sc-auth-form p {
+      margin-bottom: 1rem;
+    }
+    .sc-auth-form label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: #334155;
+      margin-bottom: 0.35rem;
+    }
+    .sc-auth-form input[type="text"],
+    .sc-auth-form input[type="password"],
+    .sc-auth-form input[type="email"] {
+      display: block;
+      width: 100%;
+      padding: 0.62rem 0.9rem;
+      font-size: 0.95rem;
+      color: var(--sc-ink);
+      background-color: #fff;
+      border: 1px solid #cbd5e1;
+      border-radius: 0.6rem;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .sc-auth-form input:focus {
+      outline: 0;
+      border-color: var(--sc-primary);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+    }
+    .sc-auth-form .helptext {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--sc-muted);
+      margin-top: 0.3rem;
+    }
+    .sc-auth-form ul.errorlist {
+      list-style: none;
+      padding: 0.55rem 0.75rem;
+      margin: 0 0 0.75rem 0;
+      background: var(--sc-danger-soft);
+      color: #991b1b;
+      border: 1px solid rgba(220, 38, 38, 0.25);
+      border-radius: 0.55rem;
+      font-size: 0.84rem;
+      font-weight: 500;
+    }
+
+    /* Status Badges & Live Pulse */
+    .badge-live {
+      background-color: var(--sc-success-soft);
+      color: #047857;
+      border: 1px solid rgba(5, 150, 105, 0.28);
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.38rem;
+      padding: 0.38rem 0.68rem;
+      border-radius: 999px;
+    }
+    .badge-live::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: #10b981;
+      animation: sc-pulse 1.8s infinite;
+    }
+    @keyframes sc-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.25); }
+    }
+
+    .badge-offline {
+      background-color: #e2e8f0;
+      color: #475569;
+      border: 1px solid #cbd5e1;
+      font-weight: 700;
+      padding: 0.38rem 0.68rem;
+      border-radius: 999px;
+    }
+
+    .sc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.22rem 0.58rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .sc-pill-success { background: var(--sc-success-soft); color: #047857; }
+    .sc-pill-warning { background: var(--sc-warning-soft); color: #b45309; }
+    .sc-pill-danger { background: var(--sc-danger-soft); color: #b91c1c; }
+    .sc-pill-info { background: var(--sc-info-soft); color: #0369a1; }
+    .sc-pill-indigo { background: var(--sc-primary-soft); color: #4338ca; }
+    .sc-pill-neutral { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+
+    /* KPI Tiles */
+    .sc-kpi {
+      background: var(--sc-surface-subtle);
+      border: 1px solid var(--sc-border);
+      border-radius: 0.75rem;
+      padding: 0.75rem 0.65rem;
+      text-align: center;
+    }
+    .sc-kpi-label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--sc-muted);
+      margin-bottom: 0.2rem;
+    }
+    .sc-kpi-value {
+      font-variant-numeric: tabular-nums;
+      font-weight: 800;
+      line-height: 1.15;
+    }
+
+    /* Navigation Tabs */
+    .sc-nav-pills {
+      background: var(--sc-surface);
+      padding: 0.38rem;
+      border-radius: 0.85rem;
+      border: 1px solid var(--sc-border);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      gap: 0.25rem;
+    }
+    .sc-nav-pills .nav-link {
+      color: #475569;
+      font-weight: 600;
+      font-size: 0.9rem;
+      border-radius: 0.6rem;
+      padding: 0.55rem 0.95rem;
+      transition: all 0.15s ease;
+    }
+    .sc-nav-pills .nav-link:hover {
+      background: #f1f5f9;
+      color: var(--sc-ink);
+    }
+    .sc-nav-pills .nav-link.active {
+      background: var(--sc-primary);
+      color: #fff;
+      box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+    }
+
+    /* Tables */
+    .table thead th {
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.045em;
+      font-weight: 700;
+      color: #475569;
+      background-color: #f8fafc;
+      border-bottom: 1px solid var(--sc-border);
+      padding-top: 0.65rem;
+      padding-bottom: 0.65rem;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    .table td {
+      vertical-align: middle;
+      font-size: 0.88rem;
+    }
+
+    .qr-box svg { max-width: 100%; height: auto; }
+
+    /* Custom Scrollbar */
+    .sc-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .sc-scroll::-webkit-scrollbar-track { background: transparent; }
+    .sc-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+    .sc-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    .sc-footer {
+      margin-top: auto;
+      border-top: 1px solid var(--sc-border);
+      background: rgba(255, 255, 255, 0.72);
+      font-size: 0.82rem;
+      color: var(--sc-muted);
+    }
+  </style>
+  {% block extra_head %}{% endblock %}
+</head>
+<body>
+  <nav class="navbar navbar-expand-lg navbar-dark sc-navbar sticky-top mb-4">
+    <div class="container py-1">
+      <a class="sc-brand" href="/">
+        <span class="sc-brand-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
+            <path d="M6 12v5c3 3 9 3 12 0v-5"/>
+          </svg>
+        </span>
+        <span>Smart Class</span>
+        <span class="badge rounded-pill bg-light bg-opacity-10 text-light border border-light border-opacity-15 fw-medium d-none d-sm-inline-block" style="font-size: 0.68rem;">Live Classroom OS</span>
+      </a>
+      <div class="ms-auto d-flex align-items-center gap-2">
+        {% if user.is_authenticated %}
+          <span class="d-none d-md-inline-flex align-items-center gap-1 text-light text-opacity-75 small me-1">
+            <i class="bi bi-person-circle"></i>
+            <span class="fw-medium">{{ user.username }}</span>
+          </span>
+          <a class="btn btn-sm btn-outline-light border-opacity-25" href="{% url 'lecturer_dashboard' %}">
+            <i class="bi bi-grid-1x2 me-1"></i>Dashboard
+          </a>
+          <form method="post" action="{% url 'logout' %}" class="d-inline">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-warning">
+              <i class="bi bi-box-arrow-right me-1"></i>Logout ({{ user.username }})
+            </button>
+          </form>
+        {% else %}
+          <a class="btn btn-sm btn-primary" href="{% url 'login' %}">
+            <i class="bi bi-box-arrow-in-right me-1"></i>Lecturer Login
+          </a>
+        {% endif %}
+      </div>
+    </div>
+  </nav>
+
+  <main class="container pb-5 flex-grow-1">
+    {% if messages %}
+      <div class="mb-3">
+        {% for message in messages %}
+        <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %} alert-dismissible fade show py-2 px-3 small" role="alert">
+          {{ message }}
+          <button type="button" class="btn-close py-2" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="sc-footer py-3">
+    <div class="container d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span><strong class="text-dark">Smart Class</strong> — Academic Attendance, Live Q&amp;A, Polls &amp; Gemini 3.5 Flash-Lite Grading</span>
+      <span class="d-flex align-items-center gap-3 small">
+        <span><i class="bi bi-shield-check text-success me-1"></i>Local YOLOv8n RAM Audit</span>
+        <span><i class="bi bi-database text-primary me-1"></i>PostgreSQL 16</span>
+      </span>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

@@ -27,9 +27,9 @@
 4. **Part 4 — On-the-Spot (KISS) Survey Polls:**
    - 1-click presets (`Understanding Check`, `Pace Check`, `A/B/C/D`, `Yes/No`) plus custom `2–5` option survey polls (multiple sequential polls per lecture with `Session Poll History`), blind pre-vote option counts, and DB-enforced single-vote protection.
 5. **Part 5 — Gemini Lecture Video & Transcript Summary:**
-   - Accepts `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` recordings; processed exclusively via **Google Gemini (`gemini-2.5-flash`)** into a 4-section **`DRAFT`** (Executive Summary, Key Technical Concepts, Topic Timeline, Next-Class Action Items) for lecturer review before publishing.
+   - Accepts `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` recordings; processed exclusively via **Google Gemini (`gemini-3.5-flash-lite`)** into a 4-section **`DRAFT`** (Executive Summary, Key Technical Concepts, Topic Timeline, Next-Class Action Items) for lecturer review before publishing.
 6. **Part 6 — Batch Homework Review (`0–100`) & Anonymized Peer Insights:**
-   - Dual submission via **public GitHub repository URL** or code/file upload; lecturer triggers **batch cohort evaluation** via **Google Gemini (`gemini-2.5-flash`)**, issuing each student a **`0–100` numeric score**, focused qualitative feedback paragraph, and anonymized class comparison (no peer code/identity leakage) alongside a full unmasked lecturer cohort matrix.
+   - Dual submission via **public GitHub repository URL** or code/file upload; lecturer triggers **batch cohort evaluation** via **Google Gemini (`gemini-3.5-flash-lite`)**, issuing each student a **`0–100` numeric score**, focused qualitative feedback paragraph, and anonymized class comparison (no peer code/identity leakage) alongside a full unmasked lecturer cohort matrix.
 
 ---
 
@@ -38,7 +38,7 @@
 - **Runtime & Deployment:** Docker & Docker Compose (`python:3.12-slim` + `postgres:16`); target cloud deployment on **GCP Cloud Run** + **GCP Cloud SQL (PostgreSQL 16)** (`DATABASE_URL`). Zero local `.venv` or SQLite.
 - **Backend & Web UI:** Python 3.12, **Django 5.2 LTS**, `psycopg 3`, Gunicorn 27, WhiteNoise 6, HTML5 + Bootstrap 5 + 2-second JSON polling.
 - **Vision & Document Engine:** `opencv-python-headless` + `onnxruntime` (`YOLOv8n`/`YOLO11n` ONNX), `qrcode`, `openpyxl`.
-- **AI & Repo Inspection:** Google Gemini API (`google-genai` / `gemini-2.5-flash` — exclusive AI backend) + read-only GitHub REST API / shallow fetch.
+- **AI & Repo Inspection:** Google Gemini API (`google-genai` / `gemini-3.5-flash-lite` — exclusive AI backend) + read-only GitHub REST API / shallow fetch.
 
 ---
 
@@ -46,7 +46,7 @@
 
 | Document | Description | Assignment Item |
 | :--- | :--- | :--- |
-| [Technical Tools Report](./docs/tools.md) | Stack rationale, container-only policy, verified Docker spikes & CV/AI spike plan | To-Do #3 |
+| [Technical Tools Report](./docs/tools.md) | Stack rationale, container-only policy & verified Docker spikes (Core, OpenCV/ONNX, GitHub, Gemini SDK) | To-Do #3 |
 | [Statement of Work (SoW)](./docs/sow.md) | Finalized scope (Parts 1–6), exclusions, 12-item schedule & risk register | To-Do #4 |
 | [Software Requirements Specification (SRS)](./docs/srs.md) | Integrated Use Cases (`UC-01`..`07`), `REQ-*` catalog, Gherkin scenarios & NFRs | To-Do #5 & #6 |
 | [Software Design Document (SDD)](./docs/sdd.md) | C4 Levels 1–3, modular OOP services, container topology & ADRs | To-Do #7 |
@@ -66,6 +66,6 @@
 - [x] **7.** Main software components ([sdd.md](./docs/sdd.md))
 - [x] **8.** Low-level class diagrams, sequence diagrams & API contracts ([edd.md](./docs/edd.md))
 - [x] **9.** Testing strategy & traceability matrix ([stp-std.md](./docs/stp-std.md))
-- [ ] **10.** Implement & test the containerized Django + PostgreSQL 16 web app (`smartclass/`, `classroom/`, `Dockerfile`, `docker-compose.yml`)
+- [x] **10.** Implement & test the containerized Django + PostgreSQL 16 web app (`smartclass/`, `classroom/`, `Dockerfile`, `docker-compose.yml` — 23/23 `pytest` tests passing in Docker)
 - [ ] **11.** Perform 10-minute live demo in class (~25/11/2026)
 - [ ] **12.** Finalize conclusion & results write-up

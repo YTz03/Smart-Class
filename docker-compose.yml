@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: smartclass
+      POSTGRES_USER: smartclass
+      POSTGRES_PASSWORD: smartclass
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartclass -d smartclass"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      SECRET_KEY: "${SECRET_KEY:-smartclass-dev-secret-change-in-production-2026}"
+      DEBUG: "${DEBUG:-True}"
+      ALLOWED_HOSTS: "${ALLOWED_HOSTS:-localhost,127.0.0.1,web}"
+      DATABASE_URL: "postgres://smartclass:smartclass@db:5432/smartclass"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.5-flash-lite}"
+      YOLO_MODEL_PATH: "/opt/models/yolov8n.onnx"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["gunicorn", "smartclass.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120"]
+
+volumes:
+  pgdata:

@@ -1,0 +1,186 @@
+{% extends "classroom/base.html" %}
+{% block title %}Projector — {{ session.session_code }}{% endblock %}
+{% block extra_head %}
+<style>
+  body {
+    background: #0b1120 !important;
+    color: #f8fafc;
+  }
+  .sc-footer { display: none; }
+  .projector-card {
+    border-radius: 1.25rem;
+    background: #111827;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #f8fafc;
+    box-shadow: 0 24px 48px -18px rgba(0, 0, 0, 0.65);
+  }
+  .qr-surface {
+    background: #ffffff;
+    border-radius: 1rem;
+    padding: 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+  .qr-container svg { width: 300px; height: 300px; display: block; }
+  .pin-badge {
+    font-size: 3rem;
+    letter-spacing: 0.45rem;
+    font-family: "JetBrains Mono", monospace;
+    color: #38bdf8;
+    text-shadow: 0 0 24px rgba(56, 189, 248, 0.35);
+  }
+  .proj-qa-item {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 0.75rem;
+    color: #f1f5f9;
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="row g-4 align-items-stretch mt-1">
+  <div class="col-lg-5">
+    <div class="projector-card p-4 text-center h-100 d-flex flex-column justify-content-between">
+      <div>
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <span class="badge bg-primary bg-opacity-25 text-info border border-info border-opacity-25 fs-6 font-mono">{{ course.code }}</span>
+          <span id="proj-mode" class="badge-live fs-6">LIVE</span>
+        </div>
+        <h1 class="h4 fw-bold mb-3" dir="auto">{{ session.title }}</h1>
+        <div class="qr-surface my-2">
+          <div id="qr-container" class="qr-container"></div>
+        </div>
+        <div class="small text-light text-opacity-75 mt-2">
+          <i class="bi bi-arrow-repeat me-1"></i>QR refreshes in <strong id="proj-countdown" class="text-info font-mono">15</strong>s
+        </div>
+      </div>
+
+      <div class="border-top border-light border-opacity-10 pt-3 mt-3">
+        <div class="small text-light text-opacity-75">
+          Join URL: <code class="bg-dark text-info border-secondary">/s/{{ session.session_code }}/</code>
+        </div>
+        <div class="text-uppercase small fw-bold text-light text-opacity-50 mt-2" style="letter-spacing: 0.08em;">Fallback PIN</div>
+        <div id="proj-pin" class="pin-badge fw-bold">----</div>
+        <div class="mt-2 fs-5 text-light text-opacity-90">
+          Checked In: <strong id="proj-checked" class="text-success font-mono">0</strong> / <span id="proj-enrolled" class="font-mono">0</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="projector-card p-4 p-lg-5 h-100 d-flex flex-column">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h4 fw-bold mb-0"><i class="bi bi-activity text-info me-2"></i>Live Classroom Pulse</h2>
+        <span class="small text-light text-opacity-50 font-mono">Session {{ session.session_code }}</span>
+      </div>
+
+      <div id="proj-poll-area" class="mb-4">
+        <div class="p-3 rounded-3 proj-qa-item text-light text-opacity-75">
+          No active poll right now. Waiting for lecturer to launch a poll...
+        </div>
+      </div>
+
+      <h3 class="h6 text-uppercase text-light text-opacity-50 fw-bold mb-3" style="letter-spacing: 0.06em;">
+        Top Pinned / Upvoted Questions
+      </h3>
+      <div id="proj-qa-list" class="vstack gap-2"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const SESSION_CODE = "{{ session.session_code }}";
+
+function renderSvgSafely(container, svgMarkup) {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(svgMarkup, "image/svg+xml");
+  const svg = doc.documentElement;
+  if (svg && svg.nodeName.toLowerCase() === "svg") {
+    container.replaceChildren(document.importNode(svg, true));
+  }
+}
+
+async function pollProjector() {
+  const res = await fetch(`/api/v1/sessions/${SESSION_CODE}/live-state/`);
+  if (!res.ok) return;
+  const data = await res.json();
+
+  if (data.qr_svg) renderSvgSafely(document.getElementById("qr-container"), data.qr_svg);
+  document.getElementById("proj-pin").textContent = data.pin || "----";
+  document.getElementById("proj-countdown").textContent = data.seconds_remaining;
+  document.getElementById("proj-checked").textContent = data.checked_in_count;
+  document.getElementById("proj-enrolled").textContent = data.enrolled_count;
+
+  const badge = document.getElementById("proj-mode");
+  badge.textContent = data.qa_mode;
+  badge.className = data.qa_mode === "LIVE" ? "badge-live fs-6" : "badge-offline fs-6";
+
+  const pollArea = document.getElementById("proj-poll-area");
+  if (data.active_poll) {
+    const p = data.active_poll;
+    const wrap = document.createElement("div");
+    wrap.className = "p-3 rounded-3 proj-qa-item";
+    const qEl = document.createElement("h3");
+    qEl.className = "h5 fw-bold mb-3 text-white";
+    qEl.textContent = p.question;
+    wrap.appendChild(qEl);
+    p.options.forEach(opt => {
+      const row = document.createElement("div");
+      row.className = "mb-3";
+      const labelRow = document.createElement("div");
+      labelRow.className = "d-flex justify-content-between small fw-semibold text-light";
+      const lSpan = document.createElement("span");
+      lSpan.textContent = opt.label;
+      const vSpan = document.createElement("span");
+      vSpan.className = "font-mono text-info";
+      vSpan.textContent = `${opt.vote_count ?? 0} (${opt.percentage ?? 0}%)`;
+      labelRow.append(lSpan, vSpan);
+      const prog = document.createElement("div");
+      prog.className = "progress bg-dark mt-1";
+      prog.style.height = "12px";
+      const bar = document.createElement("div");
+      bar.className = "progress-bar bg-info";
+      bar.style.width = `${opt.percentage ?? 0}%`;
+      prog.appendChild(bar);
+      row.append(labelRow, prog);
+      wrap.appendChild(row);
+    });
+    pollArea.replaceChildren(wrap);
+  } else {
+    const alert = document.createElement("div");
+    alert.className = "p-3 rounded-3 proj-qa-item text-light text-opacity-75";
+    alert.textContent = "No active poll right now.";
+    pollArea.replaceChildren(alert);
+  }
+
+  const qaList = document.getElementById("proj-qa-list");
+  const frag = document.createDocumentFragment();
+  (data.comments || []).slice(0, 5).forEach(c => {
+    const item = document.createElement("div");
+    item.className = "p-3 proj-qa-item d-flex justify-content-between align-items-start gap-2";
+    const left = document.createElement("div");
+    left.dir = "auto";
+    const tag = document.createElement("span");
+    tag.className = c.category === "QUESTION" ? "badge bg-info text-dark me-2" : "badge bg-secondary me-2";
+    tag.textContent = c.category;
+    const txt = document.createElement("span");
+    txt.className = "fs-6";
+    txt.textContent = c.body;
+    left.append(tag, txt);
+    const votes = document.createElement("span");
+    votes.className = "badge bg-primary rounded-pill font-mono";
+    votes.textContent = `+${c.upvotes}`;
+    item.append(left, votes);
+    frag.appendChild(item);
+  });
+  qaList.replaceChildren(frag);
+}
+
+pollProjector();
+setInterval(pollProjector, 2000);
+</script>
+{% endblock %}
