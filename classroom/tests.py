@@ -236,6 +236,25 @@ def test_tc_att_01_rolling_15s_qr_pin_and_grace_window():
     )
     assert expired_res.status_code == 401
 
+    # Projector screen prominently shows Website URL, Session Code, and 4-Digit PIN
+    prof_client = Client()
+    prof_client.force_login(prof)
+    proj_res = prof_client.get(f"/session/{session.session_code}/projector/")
+    assert proj_res.status_code == 200
+    proj_html = proj_res.content.decode("utf-8")
+    assert 'id="proj-site-url"' in proj_html
+    assert 'id="proj-session-code"' in proj_html
+    assert session.session_code in proj_html
+    assert 'id="proj-pin"' in proj_html
+    assert "http://testserver" in proj_html
+
+    # Scanning QR URL pre-fills token and triggers 0-click auto check-in script
+    attend_res = client.get(f"/attend/{session.session_code}/?t={token_b100}")
+    assert attend_res.status_code == 200
+    attend_html = attend_res.content.decode("utf-8")
+    assert f'value="{token_b100}"' in attend_html
+    assert "if (tokenEl.value.trim()) {\n  submitCheckIn();\n}" in attend_html
+
 
 @pytest.mark.django_db
 def test_tc_att_02_roster_id_match_and_pending_queue():
@@ -358,6 +377,21 @@ def test_tc_att_04_late_cutoff_and_manual_toggle():
     )
     assert rec_man.status == AttendanceRecord.Status.PRESENT
     assert rec_man.check_in_method == AttendanceRecord.CheckInMethod.LECTURER_MANUAL
+    assert session.checked_in_count() == 3
+
+    # Revert mistakenly marked student back to ABSENT via manual API + check session dashboard UI actions
+    client = Client()
+    client.force_login(prof)
+    r_absent = client.post(
+        f"/api/v1/sessions/{session.session_code}/attendance/manual/",
+        data=json.dumps({"student_id": "318920300", "student_name": "יונתן צפניה", "status": "ABSENT"}),
+        content_type="application/json",
+    )
+    assert r_absent.status_code == 200
+    assert r_absent.json()["status"] == "ABSENT"
+    assert session.checked_in_count() == 2
+    sess_html = client.get(f"/lecturer/sessions/{session.session_code}/").content.decode("utf-8")
+    assert '"ABSENT"' in sess_html and '"LATE"' in sess_html and '"PRESENT"' in sess_html
 
 
 @pytest.mark.django_db
@@ -540,6 +574,26 @@ def test_tc_qa_02_replies_resolution_pin_and_concurrent_upvotes():
     comment.refresh_from_db()
     assert comment.upvotes == 25
 
+    # Verify projector filters out resolved unless pinned, and session console renders ✓, 📌, Delete
+    proj_html = prof_client.get(f"/session/{session.session_code}/projector/").content.decode("utf-8")
+    assert "!c.is_resolved || c.is_pinned" in proj_html
+    assert "📌 Pinned" in proj_html
+    assert "✓ Answered" in proj_html
+
+    lec_html = prof_client.get(f"/lecturer/sessions/{session.session_code}/").content.decode("utf-8")
+    assert "✓ Resolved" in lec_html
+    assert "Delete" in lec_html
+
+    # Delete action deletes the comment completely from DB
+    r_del = prof_client.patch(
+        f"/api/v1/comments/{comment.id}/moderate/",
+        data=json.dumps({"action": "delete"}),
+        content_type="application/json",
+    )
+    assert r_del.status_code == 200
+    assert r_del.json()["deleted"] is True
+    assert not Comment.objects.filter(pk=comment.id).exists()
+
 
 @pytest.mark.django_db
 def test_tc_qa_03_live_to_offline_continuity():
@@ -578,19 +632,74 @@ def test_tc_poll_01_presets_and_custom_survey_validation():
     assert r_preset.status_code == 201
     assert len(r_preset.json()["options"]) == 4
 
-    r_bad1 = client.post(
+    # 1 option works
+    r_one = client.post(
         f"/api/v1/sessions/{session.session_code}/polls/",
-        data=json.dumps({"preset_type": "CUSTOM", "question": "Too few?", "options": ["Only 1"]}),
+        data=json.dumps({"preset_type": "CUSTOM", "question": "Ready?", "options": ["Yes"]}),
         content_type="application/json",
     )
-    assert r_bad1.status_code == 422
+    assert r_one.status_code == 201
+    assert [o["label"] for o in r_one.json()["options"]] == ["Yes"]
 
-    r_bad6 = client.post(
+    # 6 fields with blanks/None -> empty fields stripped cleanly, students only see non-empty options
+    r_mixed = client.post(
         f"/api/v1/sessions/{session.session_code}/polls/",
-        data=json.dumps({"preset_type": "CUSTOM", "question": "Too many?", "options": ["1", "2", "3", "4", "5", "6"]}),
+        data=json.dumps(
+            {
+                "preset_type": "CUSTOM",
+                "question": "Pick topic",
+                "options": ["Opt A", "", "Opt B", "   ", "Opt C", None],
+            }
+        ),
         content_type="application/json",
     )
-    assert r_bad6.status_code == 422
+    assert r_mixed.status_code == 201
+    assert [o["label"] for o in r_mixed.json()["options"]] == ["Opt A", "Opt B", "Opt C"]
+    stu_state = Client().get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert [o["label"] for o in stu_state["active_poll"]["options"]] == ["Opt A", "Opt B", "Opt C"]
+
+    # 6 non-empty options works
+    r_six = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps(
+            {
+                "preset_type": "CUSTOM",
+                "question": "All six?",
+                "options": ["1", "2", "3", "4", "5", "6"],
+            }
+        ),
+        content_type="application/json",
+    )
+    assert r_six.status_code == 201
+    assert len(r_six.json()["options"]) == 6
+
+    # 0 non-empty options -> 422
+    r_bad0 = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps({"preset_type": "CUSTOM", "question": "Empty?", "options": ["", "  "]}),
+        content_type="application/json",
+    )
+    assert r_bad0.status_code == 422
+
+    # 7 non-empty options -> 422
+    r_bad7 = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps(
+            {
+                "preset_type": "CUSTOM",
+                "question": "Too many?",
+                "options": ["1", "2", "3", "4", "5", "6", "7"],
+            }
+        ),
+        content_type="application/json",
+    )
+    assert r_bad7.status_code == 422
+
+    # UI renders 1-6 option count selector & dynamic inputs container instead of textarea
+    sess_html = client.get(f"/lecturer/sessions/{session.session_code}/").content.decode("utf-8")
+    assert 'id="poll-opt-count"' in sess_html
+    assert 'id="poll-opt-inputs"' in sess_html
+    assert 'id="poll-opts"' not in sess_html
 
 
 @pytest.mark.django_db
@@ -1187,3 +1296,207 @@ def test_create_homework_with_pdf_and_pptx_documents(settings):
     assert res_analyze.status_code == 200
     call_contents = mock_client.models.generate_content.call_args.kwargs["contents"]
     assert isinstance(call_contents, list) and len(call_contents) == 2
+
+
+@pytest.mark.django_db
+def test_delete_lecture_session():
+    prof = _create_lecturer("prof_del_sess")
+    other = _create_lecturer("other_del_sess")
+    course, session = _create_course_and_session(prof, "DELS101")
+    AttendanceRecord.objects.create(
+        session=session,
+        student_id="318920100",
+        student_name="Dana Levi",
+        status=AttendanceRecord.Status.PRESENT,
+    )
+
+    owner_client = Client()
+    owner_client.force_login(prof)
+    detail_html = owner_client.get(f"/lecturer/courses/{course.id}/").content.decode("utf-8")
+    assert f"/lecturer/sessions/{session.session_code}/delete/" in detail_html
+
+    other_client = Client()
+    other_client.force_login(other)
+    r_other = other_client.post(f"/lecturer/sessions/{session.session_code}/delete/")
+    assert r_other.status_code == 404
+    assert LectureSession.objects.filter(pk=session.id).exists()
+
+    r_del = owner_client.post(f"/lecturer/sessions/{session.session_code}/delete/")
+    assert r_del.status_code == 302
+    assert r_del.url == f"/lecturer/courses/{course.id}/"
+    assert not LectureSession.objects.filter(pk=session.id).exists()
+    assert Course.objects.filter(pk=course.id).exists()
+
+
+@pytest.mark.django_db
+def test_create_session_starts_closed_until_started_from_dashboard():
+    prof = _create_lecturer("prof_manual_start")
+    course = Course.objects.create(lecturer=prof, code="MS101", title="Manual Start")
+    CourseRosterEntry.objects.create(
+        course=course, student_id="318920100", full_name="Dana Levi"
+    )
+
+    owner_client = Client()
+    owner_client.force_login(prof)
+    course_html = owner_client.get(f"/lecturer/courses/{course.id}/").content.decode("utf-8")
+    assert 'name="late_cutoff_minutes"' not in course_html
+
+    r_create = owner_client.post(
+        f"/lecturer/courses/{course.id}/sessions/create/",
+        {"title": "Lesson 02"},
+    )
+    assert r_create.status_code == 302
+    session = LectureSession.objects.get(course=course, title="Lesson 02")
+    assert session.status == LectureSession.Status.CLOSED
+    assert session.is_active() is False
+    assert session.closed_at is None
+    initial_started_at = session.started_at
+
+    # Dashboard renders OFFLINE + "Start Session" button + Late Cutoff control before teacher starts it
+    dash_html = owner_client.get(f"/lecturer/sessions/{session.session_code}/").content.decode("utf-8")
+    assert "Start Session" in dash_html
+    assert "OFFLINE" in dash_html
+    assert 'id="late-cutoff-input"' in dash_html
+
+    # Updating Late Cutoff from lesson dashboard works for owner and returns 404 for another teacher
+    other = _create_lecturer("other_manual_start")
+    other_client = Client()
+    other_client.force_login(other)
+    assert other_client.post(
+        f"/lecturer/sessions/{session.session_code}/late-cutoff/",
+        {"late_cutoff_minutes": "30"},
+    ).status_code == 404
+
+    r_cutoff = owner_client.post(
+        f"/lecturer/sessions/{session.session_code}/late-cutoff/",
+        {"late_cutoff_minutes": "25"},
+    )
+    assert r_cutoff.status_code == 302
+    session.refresh_from_db()
+    assert session.late_cutoff_minutes == 25
+
+    # Student check-in blocked with 409 SESSION_CLOSED until teacher starts the lesson
+    stu_client = Client()
+    _, pin = AttendanceTokenService.generate_token_and_pin(session)
+    r_blocked = stu_client.post(
+        f"/api/v1/sessions/{session.session_code}/checkin/",
+        data=json.dumps(
+            {"student_id": "318920100", "student_name": "Dana Levi", "token": pin}
+        ),
+        content_type="application/json",
+    )
+    assert r_blocked.status_code == 409
+    assert r_blocked.json()["error_code"] == "SESSION_CLOSED"
+
+    # Teacher clicks Start Session from lesson dashboard
+    r_start = owner_client.post(f"/lecturer/sessions/{session.session_code}/toggle-status/")
+    assert r_start.status_code == 302
+    session.refresh_from_db()
+    assert session.status == LectureSession.Status.ACTIVE
+    assert session.is_active() is True
+    assert session.started_at >= initial_started_at
+
+    # Now student check-in succeeds
+    _, pin_after = AttendanceTokenService.generate_token_and_pin(session)
+    r_ok = stu_client.post(
+        f"/api/v1/sessions/{session.session_code}/checkin/",
+        data=json.dumps(
+            {"student_id": "318920100", "student_name": "Dana Levi", "token": pin_after}
+        ),
+        content_type="application/json",
+    )
+    assert r_ok.status_code == 201
+
+
+@pytest.mark.django_db
+def test_pre_class_prepared_polls_and_one_click_launch():
+    prof = _create_lecturer("prof_prep_poll")
+    other = _create_lecturer("other_prep_poll")
+    _, session = _create_course_and_session(prof, "PPOL1")
+
+    client = Client()
+    client.force_login(prof)
+
+    # Save two polls pre-class without launching them
+    r1 = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps(
+            {
+                "preset_type": "CUSTOM",
+                "question": "Midterm Date Preference?",
+                "options": ["Monday", "Wednesday"],
+                "launch_now": False,
+            }
+        ),
+        content_type="application/json",
+    )
+    assert r1.status_code == 201
+    p1_id = r1.json()["id"]
+    assert r1.json()["is_active"] is False
+    assert r1.json()["closed_at"] is None
+
+    r2 = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps(
+            {
+                "preset_type": "CUSTOM",
+                "question": "Need a 5-min break?",
+                "options": ["Yes", "Keep going"],
+                "launch_now": False,
+            }
+        ),
+        content_type="application/json",
+    )
+    assert r2.status_code == 201
+    p2_id = r2.json()["id"]
+
+    # Student live state sees NO active_poll and NO poll_history for unlaunched drafts
+    stu_state = Client().get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert stu_state["active_poll"] is None
+    assert stu_state["poll_history"] == []
+    assert "prepared_polls" not in stu_state
+
+    # Lecturer live state sees both in prepared_polls
+    lec_state = client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert [p["id"] for p in lec_state["prepared_polls"]] == [p1_id, p2_id]
+
+    # Another teacher cannot launch or delete
+    other_client = Client()
+    other_client.force_login(other)
+    assert other_client.post(f"/api/v1/polls/{p1_id}/launch/").status_code == 403
+    assert other_client.post(f"/api/v1/polls/{p1_id}/delete/").status_code == 403
+
+    # 1-click launch first prepared poll mid-lesson
+    r_launch1 = client.post(f"/api/v1/polls/{p1_id}/launch/")
+    assert r_launch1.status_code == 200
+    assert r_launch1.json()["is_active"] is True
+
+    stu_after1 = Client().get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert stu_after1["active_poll"]["id"] == p1_id
+    lec_after1 = client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert [p["id"] for p in lec_after1["prepared_polls"]] == [p2_id]
+
+    # 1-click launch second prepared poll -> closes first poll into history
+    r_launch2 = client.post(f"/api/v1/polls/{p2_id}/launch/")
+    assert r_launch2.status_code == 200
+    stu_after2 = Client().get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert stu_after2["active_poll"]["id"] == p2_id
+    assert [hp["id"] for hp in stu_after2["poll_history"]] == [p1_id]
+
+    # Prepare one more and delete it
+    r3 = client.post(
+        f"/api/v1/sessions/{session.session_code}/polls/",
+        data=json.dumps(
+            {
+                "preset_type": "CUSTOM",
+                "question": "Discard me",
+                "options": ["X"],
+                "launch_now": False,
+            }
+        ),
+        content_type="application/json",
+    )
+    p3_id = r3.json()["id"]
+    r_del3 = client.post(f"/api/v1/polls/{p3_id}/delete/")
+    assert r_del3.status_code == 200
+    assert not Poll.objects.filter(pk=p3_id).exists()

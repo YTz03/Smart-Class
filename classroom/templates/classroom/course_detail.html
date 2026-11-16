@@ -22,10 +22,10 @@
   </div>
   <div class="d-flex flex-wrap gap-2">
     <a href="/api/v1/courses/{{ course.id }}/export-matrix/csv/" class="btn btn-outline-secondary">
-      <i class="bi bi-filetype-csv me-1"></i>Export Matrix (CSV)
+      <i class="bi bi-filetype-csv me-1"></i>Export Attendance (CSV)
     </a>
     <a href="/api/v1/courses/{{ course.id }}/export-matrix/xlsx/" class="btn btn-success">
-      <i class="bi bi-file-earmark-excel me-1"></i>Export Matrix (XLSX)
+      <i class="bi bi-file-earmark-excel me-1"></i>Export Attendance (Excel)
     </a>
   </div>
 </div>
@@ -145,21 +145,17 @@
     <div class="card p-4 mb-4">
       <div class="d-flex align-items-center gap-2 mb-3">
         <span class="sc-pill sc-pill-success">Step 3</span>
-        <h2 class="h5 fw-bold mb-0">Launch Lecture Session</h2>
+        <h2 class="h5 fw-bold mb-0">Create Lecture Session</h2>
       </div>
       <form method="post" action="{% url 'create_session' course.id %}" class="row g-2 align-items-end">
         {% csrf_token %}
-        <div class="col-md-7">
+        <div class="col-sm-9">
           <label class="form-label small fw-semibold">Lecture Title</label>
           <input type="text" name="title" class="form-control" dir="auto" placeholder="Lecture Title (e.g. Lecture 05 — UML & Concurrency)" required>
         </div>
-        <div class="col-md-3">
-          <label class="form-label small fw-semibold">Late Cutoff (min)</label>
-          <input type="number" name="late_cutoff_minutes" class="form-control" value="15" min="0" title="Late cutoff (minutes)">
-        </div>
-        <div class="col-md-2 d-grid">
-          <button type="submit" class="btn btn-success">
-            <i class="bi bi-play-fill me-1"></i>Start
+        <div class="col-sm-3 d-grid">
+          <button type="submit" class="btn btn-primary">
+            <i class="bi bi-plus-lg me-1"></i>Create
           </button>
         </div>
       </form>
@@ -193,6 +189,12 @@
             <a href="{% url 'lecturer_session' s.session_code %}" class="btn btn-sm btn-primary">
               <i class="bi bi-sliders me-1"></i>Manage
             </a>
+            <form method="post" action="{% url 'delete_session' s.session_code %}" onsubmit="return confirm('Delete lecture session \'{{ s.title|escapejs }}\' ({{ s.session_code }}) and all its attendance, Q&amp;A, and polls?');">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-danger" title="Delete session">
+                <i class="bi bi-trash"></i>
+              </button>
+            </form>
           </div>
         </div>
         {% empty %}

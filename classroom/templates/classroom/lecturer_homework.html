@@ -1,5 +1,5 @@
 {% extends "classroom/base.html" %}
-{% block title %}Homework Cohort Matrix — {{ assignment.title }}{% endblock %}
+{% block title %}Homework Submissions — {{ assignment.title }}{% endblock %}
 {% block content %}
 <div class="sc-section-header d-flex justify-content-between align-items-start flex-wrap gap-3 mb-4">
   <div>
@@ -8,7 +8,7 @@
         <i class="bi bi-arrow-left me-1"></i>{{ assignment.course.code }}
       </a>
       <span class="text-muted small">/</span>
-      <span class="sc-pill sc-pill-indigo">Homework Matrix</span>
+      <span class="sc-pill sc-pill-indigo">Homework Review</span>
     </div>
     <h1 class="h3 fw-bold mb-2" dir="auto">{{ assignment.course.code }} — {{ assignment.title }}</h1>
     {% if assignment.prompt %}
@@ -22,7 +22,7 @@
       <i class="bi bi-arrow-left me-1"></i>Back to Course
     </a>
     <a href="{% url 'student_homework' assignment.id %}" target="_blank" class="btn btn-outline-primary">
-      <i class="bi bi-box-arrow-up-right me-1"></i>Student Submission URL
+      <i class="bi bi-box-arrow-up-right me-1"></i>Student Page
     </a>
   </div>
 </div>
@@ -75,7 +75,7 @@
   {% if assignment.attachment_extracted_text %}
   <details class="mt-3">
     <summary class="small fw-semibold text-primary" style="cursor: pointer;">
-      <i class="bi bi-stars me-1"></i>Preview extracted document content (read by Gemini AI during grading)
+      <i class="bi bi-stars me-1"></i>Preview extracted document text (used for AI grading)
     </summary>
     <pre class="mt-2 p-3 rounded-3 bg-light border small mb-0 sc-scroll" dir="auto" style="max-height: 220px; white-space: pre-wrap;">{{ assignment.attachment_extracted_text }}</pre>
   </details>
@@ -86,14 +86,14 @@
   <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
     <div>
       <div class="d-flex align-items-center gap-2 mb-1">
-        <span class="sc-pill sc-pill-indigo"><i class="bi bi-stars me-1"></i>Gemini 3.5 Flash-Lite</span>
+        <span class="sc-pill sc-pill-indigo"><i class="bi bi-stars me-1"></i>AI Grading</span>
         <span class="sc-pill sc-pill-neutral">Scale: 0–100</span>
       </div>
-      <h2 class="h5 fw-bold mb-1">Batch Cohort Evaluation (0–100)</h2>
-      <p class="small text-muted mb-0">Collect student GitHub/code submissions first, then run comparative grading across the entire cohort.</p>
+      <h2 class="h5 fw-bold mb-1">AI Homework Grading (0–100)</h2>
+      <p class="small text-muted mb-0">Once students submit their work, generate scores and personalized feedback for the class.</p>
     </div>
     <button id="run-batch-btn" class="btn btn-success btn-lg px-4">
-      <i class="bi bi-play-circle me-2"></i>Run Batch Peer Review
+      <i class="bi bi-play-circle me-2"></i>Grade All Submissions
     </button>
   </div>
 
@@ -102,11 +102,11 @@
   {% if assignment.cohort_summary %}
   <div class="mt-3 p-4 rounded-4 border bg-light d-flex align-items-center flex-wrap gap-3">
     <div class="sc-kpi px-4 py-2 bg-white">
-      <div class="sc-kpi-label">Cohort Average</div>
+      <div class="sc-kpi-label">Class Average</div>
       <div class="sc-kpi-value h3 mb-0 text-primary">{{ assignment.cohort_summary.average_score }} <span class="fs-6 text-muted fw-normal">/ 100</span></div>
     </div>
     <div class="flex-grow-1" style="min-width: 240px;">
-      <div class="small text-uppercase fw-bold text-muted mb-1" style="letter-spacing: 0.04em;">Cohort Synthesis</div>
+      <div class="small text-uppercase fw-bold text-muted mb-1" style="letter-spacing: 0.04em;">Overall Class Summary</div>
       <div dir="auto" class="mb-0 text-dark">{{ assignment.cohort_summary.summary }}</div>
     </div>
   </div>
@@ -115,7 +115,7 @@
 
 <div class="card p-4">
   <div class="d-flex justify-content-between align-items-center mb-3">
-    <h2 class="h5 fw-bold mb-0">Unmasked Lecturer Cohort Matrix</h2>
+    <h2 class="h5 fw-bold mb-0">Student Submissions &amp; Grades</h2>
     <span class="sc-pill sc-pill-neutral">{{ submissions.count }} Submissions</span>
   </div>
   <div class="table-responsive">
@@ -126,8 +126,8 @@
           <th>Full Name</th>
           <th>Format</th>
           <th class="text-center">Score (0–100)</th>
-          <th>Qualitative Feedback</th>
-          <th>Anonymized Peer Context</th>
+          <th>Feedback</th>
+          <th>Class Comparison Note</th>
           <th>Warnings</th>
         </tr>
       </thead>
@@ -173,23 +173,23 @@ document.getElementById("run-batch-btn").addEventListener("click", async () => {
   const msg = document.getElementById("batch-msg");
   const origHtml = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Evaluating Cohort...';
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Grading Submissions...';
   msg.className = "mt-3 alert alert-secondary";
-  msg.textContent = "Running Gemini 3.5 Flash-Lite comparative cohort analysis...";
+  msg.textContent = "Reviewing student submissions and generating feedback...";
   try {
     const res = await fetch("/api/v1/homework/{{ assignment.id }}/analyze/", { method: "POST" });
     const data = await res.json();
     if (res.ok) {
       msg.className = "mt-3 alert alert-success";
-      msg.textContent = `Completed batch evaluation! Average Score: ${data.cohort_summary.average_score}/100`;
+      msg.textContent = `Grading complete! Class Average: ${data.cohort_summary.average_score}/100`;
       setTimeout(() => location.reload(), 800);
     } else {
       msg.className = "mt-3 alert alert-danger";
-      msg.textContent = data.detail || "Batch evaluation failed.";
+      msg.textContent = data.detail || "Grading failed.";
     }
   } catch (err) {
     msg.className = "mt-3 alert alert-danger";
-    msg.textContent = "Network or timeout error while running batch evaluation.";
+    msg.textContent = "Could not complete grading right now. Please try again.";
   } finally {
     btn.disabled = false;
     btn.innerHTML = origHtml;

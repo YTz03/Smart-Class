@@ -149,7 +149,7 @@ document.getElementById("hw-submit-form").addEventListener("submit", async (e) =
   const data = await res.json();
   if (res.ok) {
     msg.className = "mt-3 alert alert-success";
-    msg.textContent = `Submitted (${data.submission_type}) successfully.`;
+    msg.textContent = "Submission received successfully!";
   } else {
     msg.className = "mt-3 alert alert-danger";
     msg.textContent = data.detail || "Submission failed.";
@@ -173,7 +173,7 @@ document.getElementById("check-review-btn").addEventListener("click", async () =
   }
   if (data.score === null || data.score === undefined) {
     box.className = "alert alert-info";
-    box.textContent = `Submission received (${data.submission_type}). Batch evaluation has not been published yet.`;
+    box.textContent = "Submission received. Your grade and feedback will appear once your lecturer grades the assignment.";
     return;
   }
   const container = document.createElement("div");
@@ -186,7 +186,7 @@ document.getElementById("check-review-btn").addEventListener("click", async () =
 
   const fbTitle = document.createElement("div");
   fbTitle.className = "small text-uppercase fw-bold text-muted mb-1";
-  fbTitle.textContent = "Qualitative Feedback";
+  fbTitle.textContent = "Feedback";
   const fbEl = document.createElement("p");
   fbEl.dir = "auto";
   fbEl.className = "text-dark mb-3";
@@ -195,7 +195,7 @@ document.getElementById("check-review-btn").addEventListener("click", async () =
   const peerEl = document.createElement("div");
   peerEl.className = "small text-muted border-top pt-2";
   peerEl.dir = "auto";
-  peerEl.textContent = `Anonymized Peer Standing: ${data.anonymized_peer_insight}`;
+  peerEl.textContent = `How Your Work Compares: ${data.anonymized_peer_insight}`;
 
   container.append(scoreBadge, fbTitle, fbEl, peerEl);
   box.className = "p-4 rounded-4 bg-light border";

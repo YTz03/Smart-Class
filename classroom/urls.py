@@ -47,6 +47,16 @@ urlpatterns = [
         name="toggle_session_status",
     ),
     path(
+        "lecturer/sessions/<str:code>/late-cutoff/",
+        views.update_late_cutoff_view,
+        name="update_late_cutoff",
+    ),
+    path(
+        "lecturer/sessions/<str:code>/delete/",
+        views.delete_session_view,
+        name="delete_session",
+    ),
+    path(
         "session/<str:code>/projector/",
         views.projector_view,
         name="projector",
@@ -164,6 +174,16 @@ urlpatterns = [
         "api/v1/polls/<int:poll_id>/close/",
         views.api_close_poll,
         name="api_close_poll",
+    ),
+    path(
+        "api/v1/polls/<int:poll_id>/launch/",
+        views.api_activate_poll,
+        name="api_activate_poll",
+    ),
+    path(
+        "api/v1/polls/<int:poll_id>/delete/",
+        views.api_delete_poll,
+        name="api_delete_poll",
     ),
     path(
         "api/v1/sessions/<str:code>/summary/draft/",

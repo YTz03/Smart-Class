@@ -9,7 +9,7 @@
       </a>
       <span class="text-muted small">/</span>
       <span class="sc-pill sc-pill-neutral font-mono">Code: {{ session.session_code }}</span>
-      <span id="lec-mode-badge" class="badge-live" style="font-size: 0.75rem;">LIVE</span>
+      <span id="lec-mode-badge" class="{% if session.is_active %}badge-live{% else %}badge-offline{% endif %}" style="font-size: 0.75rem;">{% if session.is_active %}LIVE{% else %}OFFLINE{% endif %}</span>
     </div>
     <h1 class="h3 fw-bold mb-1" dir="auto">{{ course.code }} — {{ session.title }}</h1>
     <div class="small text-muted d-flex align-items-center flex-wrap gap-2">
@@ -34,8 +34,10 @@
       <button type="submit" class="btn {% if session.is_active %}btn-outline-danger{% else %}btn-success{% endif %}">
         {% if session.is_active %}
           <i class="bi bi-stop-circle me-1"></i>Close Session (Go Offline)
-        {% else %}
+        {% elif session.closed_at %}
           <i class="bi bi-play-circle me-1"></i>Reopen Session
+        {% else %}
+          <i class="bi bi-play-fill me-1"></i>Start Session
         {% endif %}
       </button>
     </form>
@@ -43,13 +45,13 @@
 </div>
 
 <div class="row g-4">
-  <!-- Part 1 & 2: Attendance, Photo Headcount & Exports -->
+  <!-- Attendance, Photo Headcount & Exports -->
   <div class="col-lg-7">
     <div class="card p-4 mb-4">
       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
-          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Part 1 &amp; 2</div>
-          <h2 class="h5 fw-bold mb-0">Attendance &amp; Photo Audit</h2>
+          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Classroom Check-In</div>
+          <h2 class="h5 fw-bold mb-0">Attendance &amp; Photo Headcount</h2>
         </div>
         <div class="d-flex gap-2">
           <a href="/api/v1/sessions/{{ session.session_code }}/export/csv/" class="btn btn-sm btn-outline-secondary">
@@ -68,6 +70,17 @@
         <div class="col-6 col-sm-3"><div class="sc-kpi"><div class="sc-kpi-label">Photo-QR Gap</div><div id="stat-gap" class="h4 sc-kpi-value mb-0">-</div></div></div>
       </div>
 
+      <form method="post" action="{% url 'update_late_cutoff' session.session_code %}" class="p-2 px-3 rounded-3 bg-light border mb-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        {% csrf_token %}
+        <label for="late-cutoff-input" class="small fw-semibold text-dark mb-0">
+          <i class="bi bi-clock-history text-primary me-1"></i>Late Cutoff (min)
+        </label>
+        <div class="d-flex align-items-center gap-2">
+          <input type="number" id="late-cutoff-input" name="late_cutoff_minutes" value="{{ session.late_cutoff_minutes }}" min="0" class="form-control form-control-sm" style="width: 90px;" required>
+          <button type="submit" class="btn btn-sm btn-outline-dark">Save</button>
+        </div>
+      </form>
+
       <div class="p-3 rounded-3 bg-light border mb-3">
         <form id="photo-form" class="row g-2 align-items-center mb-2">
           <div class="col-sm-7">
@@ -75,13 +88,13 @@
           </div>
           <div class="col-sm-5 d-grid">
             <button type="submit" class="btn btn-sm btn-primary">
-              <i class="bi bi-camera me-1"></i>Count Photo (Local YOLO)
+              <i class="bi bi-camera me-1"></i>Count Photo
             </button>
           </div>
         </form>
         <div class="row g-2 align-items-center">
           <div class="col-sm-7 small text-muted">
-            <i class="bi bi-shield-check text-success me-1"></i>Counted in RAM &amp; discarded immediately. Manual adjust:
+            <i class="bi bi-shield-check text-success me-1"></i>Photos are never saved after counting. Manual adjust:
           </div>
           <div class="col-8 col-sm-3"><input type="number" id="adjust-count-input" min="0" class="form-control form-control-sm" placeholder="Manual #"></div>
           <div class="col-4 col-sm-2 d-grid"><button id="adjust-count-btn" class="btn btn-sm btn-outline-dark">Save</button></div>
@@ -115,14 +128,14 @@
       </div>
     </div>
 
-    <!-- Part 5: Gemini Video/Transcript Summary -->
+    <!-- Lecture Summary -->
     <div class="card p-4">
       <div class="d-flex justify-content-between align-items-center mb-2">
         <div>
-          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Part 5</div>
+          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Lecture Recap</div>
           <h2 class="h5 fw-bold mb-0">Lecture Summary (Draft &amp; Publish)</h2>
         </div>
-        <span class="sc-pill sc-pill-indigo"><i class="bi bi-stars me-1"></i>Gemini 3.5 Flash-Lite</span>
+        <span class="sc-pill sc-pill-indigo"><i class="bi bi-stars me-1"></i>AI Assistant</span>
       </div>
       <p class="small text-muted mb-3">Upload <code>.vtt/.srt/.txt</code>, paste lecture notes, or upload <code>.mp4/.m4a/.mp3</code>.</p>
       <form id="summary-gen-form" class="mb-3">
@@ -157,10 +170,10 @@
     </div>
   </div>
 
-  <!-- Part 3 & 4: Polls & Q&A -->
+  <!-- Polls & Q&A -->
   <div class="col-lg-5">
     <div class="card p-4 mb-4">
-      <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Part 4</div>
+      <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Class Pulse</div>
       <h2 class="h5 fw-bold mb-3">On-the-Spot Survey Polls</h2>
       <div class="d-flex flex-wrap gap-2 mb-3">
         <button class="btn btn-sm btn-outline-primary preset-poll-btn" data-preset="UNDERSTANDING">Understanding Check</button>
@@ -170,9 +183,32 @@
       </div>
       <form id="custom-poll-form" class="mb-3">
         <input type="text" id="poll-q" class="form-control form-control-sm mb-2" dir="auto" placeholder="Custom poll question..." required>
-        <textarea id="poll-opts" rows="2" class="form-control form-control-sm mb-2" placeholder="2 to 5 options, one per line..." required></textarea>
-        <button type="submit" class="btn btn-sm btn-dark w-100"><i class="bi bi-bar-chart me-1"></i>Launch Custom Poll</button>
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+          <label for="poll-opt-count" class="form-label small fw-semibold mb-0 text-muted">Number of Options (1–6)</label>
+          <select id="poll-opt-count" class="form-select form-select-sm" style="width: auto;">
+            <option value="1">1 option</option>
+            <option value="2">2 options</option>
+            <option value="3">3 options</option>
+            <option value="4" selected>4 options</option>
+            <option value="5">5 options</option>
+            <option value="6">6 options</option>
+          </select>
+        </div>
+        <div id="poll-opt-inputs" class="vstack gap-2 mb-2"></div>
+        <div id="poll-form-msg" class="small mb-2"></div>
+        <div class="d-flex gap-2">
+          <button type="button" id="save-poll-btn" class="btn btn-sm btn-outline-primary flex-grow-1">
+            <i class="bi bi-bookmark-plus me-1"></i>Save for Later
+          </button>
+          <button type="submit" id="launch-poll-btn" class="btn btn-sm btn-dark flex-grow-1">
+            <i class="bi bi-play-fill me-1"></i>Launch Now
+          </button>
+        </div>
       </form>
+      <div class="mb-3">
+        <div class="small fw-semibold text-muted mb-2"><i class="bi bi-bookmark-check me-1"></i>Prepared Polls (1-Click Launch)</div>
+        <div id="lec-prepared-polls" class="vstack gap-2"></div>
+      </div>
       <div id="lec-active-poll" class="mb-3"></div>
       <details>
         <summary class="small fw-semibold text-muted" style="cursor: pointer;">Session Poll History</summary>
@@ -183,10 +219,10 @@
     <div class="card p-4">
       <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
-          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Part 3</div>
+          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Class Discussion</div>
           <h2 class="h5 fw-bold mb-0">Q&amp;A Moderation</h2>
         </div>
-        <span class="sc-pill sc-pill-neutral">Unmasked IDs</span>
+        <span class="sc-pill sc-pill-neutral">Student IDs Visible</span>
       </div>
       <div id="lec-qa-list" class="vstack gap-2 sc-scroll" style="max-height: 460px; overflow-y: auto;"></div>
     </div>
@@ -274,27 +310,98 @@ async function refreshLecturer() {
     tdApp.appendChild(makePill(r.not_on_roster ? `${r.approval_status} · Off Roster` : r.approval_status, aTone));
     const tdAct = document.createElement("td");
     tdAct.className = "text-nowrap";
+    const actWrap = document.createElement("div");
+    actWrap.className = "d-flex flex-wrap gap-1 align-items-center";
 
     if (r.record_id && r.approval_status === "PENDING") {
       const bApp = document.createElement("button");
-      bApp.className = "btn btn-success btn-sm py-0 px-2 me-1";
+      bApp.type = "button";
+      bApp.className = "btn btn-success btn-sm py-0 px-2";
       bApp.textContent = "Approve";
       bApp.onclick = () => moderateAttendance(r.record_id, "approve", "", true);
       const bRej = document.createElement("button");
-      bRej.className = "btn btn-sm btn-outline-danger py-0 px-2 me-1";
+      bRej.type = "button";
+      bRej.className = "btn btn-sm btn-outline-danger py-0 px-2";
       bRej.textContent = "Reject";
       bRej.onclick = () => moderateAttendance(r.record_id, "reject");
-      tdAct.append(bApp, bRej);
+      actWrap.append(bApp, bRej);
     }
-    const bPres = document.createElement("button");
-    bPres.className = "btn btn-sm btn-outline-secondary py-0 px-2";
-    bPres.textContent = r.status === "PRESENT" ? "Mark Late" : "Mark Present";
-    bPres.onclick = () => manualAttendance(r.student_id, r.student_name, r.status === "PRESENT" ? "LATE" : "PRESENT");
-    tdAct.append(bPres);
+
+    const statusGroup = document.createElement("div");
+    statusGroup.className = "btn-group btn-group-sm";
+    statusGroup.setAttribute("role", "group");
+    statusGroup.setAttribute("aria-label", "Mark attendance status");
+    [
+      { val: "PRESENT", label: "Present", activeCls: "btn-success" },
+      { val: "LATE", label: "Late", activeCls: "btn-warning" },
+      { val: "ABSENT", label: "Absent", activeCls: "btn-secondary" },
+    ].forEach(opt => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isCurrent = r.status === opt.val;
+      btn.className = `btn py-0 px-2 ${isCurrent ? opt.activeCls : "btn-outline-secondary"}`;
+      btn.textContent = opt.label;
+      btn.title = `Mark ${opt.label}`;
+      btn.disabled = isCurrent;
+      btn.onclick = () => manualAttendance(r.student_id, r.student_name, opt.val);
+      statusGroup.appendChild(btn);
+    });
+    actWrap.appendChild(statusGroup);
+    tdAct.appendChild(actWrap);
     tr.append(tdId, tdName, tdStatus, tdApp, tdAct);
     frag.appendChild(tr);
   });
   tbody.replaceChildren(frag);
+
+  // Prepared polls (pre-class queue)
+  const prepBox = document.getElementById("lec-prepared-polls");
+  const prepList = data.prepared_polls || [];
+  if (prepList.length > 0) {
+    const pFrag = document.createDocumentFragment();
+    prepList.forEach(pp => {
+      const item = document.createElement("div");
+      item.className = "p-2 px-3 bg-light rounded-3 border d-flex justify-content-between align-items-center gap-2";
+      const left = document.createElement("div");
+      left.style.minWidth = "0";
+      const qEl = document.createElement("strong");
+      qEl.className = "small d-block text-truncate";
+      qEl.dir = "auto";
+      qEl.textContent = pp.question;
+      const oEl = document.createElement("div");
+      oEl.className = "small text-muted text-truncate";
+      oEl.dir = "auto";
+      oEl.textContent = (pp.options || []).map(o => o.label).join(" · ");
+      left.append(qEl, oEl);
+
+      const right = document.createElement("div");
+      right.className = "d-flex gap-1 text-nowrap";
+      const launchBtn = document.createElement("button");
+      launchBtn.type = "button";
+      launchBtn.className = "btn btn-sm btn-success py-0 px-2";
+      launchBtn.textContent = "Launch";
+      launchBtn.onclick = async () => {
+        await fetch(`/api/v1/polls/${pp.id}/launch/`, { method: "POST" });
+        refreshLecturer();
+      };
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-sm btn-outline-danger py-0 px-2";
+      delBtn.textContent = "Delete";
+      delBtn.onclick = async () => {
+        await fetch(`/api/v1/polls/${pp.id}/delete/`, { method: "POST" });
+        refreshLecturer();
+      };
+      right.append(launchBtn, delBtn);
+      item.append(left, right);
+      pFrag.appendChild(item);
+    });
+    prepBox.replaceChildren(pFrag);
+  } else {
+    const emptyPrep = document.createElement("div");
+    emptyPrep.className = "small text-muted py-2 text-center border rounded-3";
+    emptyPrep.textContent = "No prepared polls saved.";
+    prepBox.replaceChildren(emptyPrep);
+  }
 
   // Active poll
   const pBox = document.getElementById("lec-active-poll");
@@ -350,24 +457,48 @@ async function refreshLecturer() {
     const card = document.createElement("div");
     card.className = `p-3 border rounded-3 ${c.is_resolved ? "bg-success-subtle border-success" : "bg-light bg-opacity-50"}`;
     const meta = document.createElement("div");
-    meta.className = "d-flex justify-content-between align-items-center small fw-semibold mb-1";
-    const metaLeft = document.createElement("span");
-    metaLeft.textContent = `[${c.category}] ${c.author_display}`;
+    meta.className = "d-flex justify-content-between align-items-center flex-wrap gap-1 small fw-semibold mb-1";
+    const metaLeft = document.createElement("div");
+    metaLeft.className = "d-flex align-items-center flex-wrap gap-1";
+    const authorSpan = document.createElement("span");
+    authorSpan.textContent = `[${c.category}] ${c.author_display}`;
+    metaLeft.appendChild(authorSpan);
+    if (c.is_pinned) {
+      metaLeft.appendChild(makePill("📌 Pinned", "indigo"));
+    }
+    if (c.is_resolved) {
+      metaLeft.appendChild(makePill("✓ Resolved", "success"));
+    }
     const metaVotes = makePill(`+${c.upvotes}`, "indigo");
     meta.append(metaLeft, metaVotes);
+
     const body = document.createElement("div");
     body.dir = "auto";
     body.className = "my-2 text-dark";
     body.textContent = c.body;
+
     const ctrls = document.createElement("div");
     ctrls.className = "d-flex gap-2 mt-2 mb-1";
-    ["resolve", "pin", "hide"].forEach(act => {
-      const b = document.createElement("button");
-      b.className = "btn btn-sm btn-outline-dark py-0 px-2 text-capitalize";
-      b.textContent = act;
-      b.onclick = () => moderateComment(c.id, act);
-      ctrls.appendChild(b);
-    });
+
+    const btnResolve = document.createElement("button");
+    btnResolve.type = "button";
+    btnResolve.className = `btn btn-sm py-0 px-2 ${c.is_resolved ? "btn-success" : "btn-outline-success"}`;
+    btnResolve.textContent = c.is_resolved ? "✓ Resolved" : "✓ Resolve";
+    btnResolve.onclick = () => moderateComment(c.id, "resolve");
+
+    const btnPin = document.createElement("button");
+    btnPin.type = "button";
+    btnPin.className = `btn btn-sm py-0 px-2 ${c.is_pinned ? "btn-primary" : "btn-outline-primary"}`;
+    btnPin.textContent = c.is_pinned ? "📌 Pinned" : "📌 Pin";
+    btnPin.onclick = () => moderateComment(c.id, "pin");
+
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "btn btn-sm btn-outline-danger py-0 px-2";
+    btnDel.textContent = "Delete";
+    btnDel.onclick = () => moderateComment(c.id, "delete");
+
+    ctrls.append(btnResolve, btnPin, btnDel);
     card.append(meta, body, ctrls);
     (c.replies || []).forEach(rep => {
       const rd = document.createElement("div");
@@ -401,7 +532,7 @@ document.getElementById("photo-form").addEventListener("submit", async (e) => {
   const data = await res.json();
   const msg = document.getElementById("photo-msg");
   msg.className = res.ok ? "small mt-2 mb-0 text-success fw-bold" : "small mt-2 mb-0 text-danger";
-  msg.textContent = res.ok ? `Detected ${data.detected_count} people (QR gap: ${data.gap}). Photo purged.` : (data.detail || "Photo failed.");
+  msg.textContent = res.ok ? `Counted ${data.detected_count} people (difference vs. check-ins: ${data.gap}). Photo was not saved.` : (data.detail || "Photo count failed.");
   refreshLecturer();
 });
 
@@ -426,20 +557,75 @@ document.querySelectorAll(".preset-poll-btn").forEach(btn => {
   });
 });
 
-document.getElementById("custom-poll-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  await fetch(`/api/v1/sessions/${CODE}/polls/`, {
+function renderPollOptionInputs() {
+  const countSelect = document.getElementById("poll-opt-count");
+  const container = document.getElementById("poll-opt-inputs");
+  if (!countSelect || !container) return;
+  const count = Math.max(1, Math.min(6, parseInt(countSelect.value, 10) || 4));
+  const existingValues = Array.from(container.querySelectorAll(".poll-opt-input")).map(inp => inp.value);
+  const frag = document.createDocumentFragment();
+  for (let i = 1; i <= count; i++) {
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "form-control form-control-sm poll-opt-input";
+    inp.dir = "auto";
+    inp.placeholder = `Option ${i} (leave blank to omit)`;
+    inp.value = existingValues[i - 1] || "";
+    frag.appendChild(inp);
+  }
+  container.replaceChildren(frag);
+}
+
+document.getElementById("poll-opt-count").addEventListener("change", renderPollOptionInputs);
+renderPollOptionInputs();
+
+async function submitCustomPoll(launchNow) {
+  const msgEl = document.getElementById("poll-form-msg");
+  const questionEl = document.getElementById("poll-q");
+  const question = questionEl.value.trim();
+  if (!question) {
+    msgEl.className = "small mb-2 text-danger";
+    msgEl.textContent = "Please enter a poll question.";
+    questionEl.focus();
+    return;
+  }
+  const optInputs = Array.from(document.querySelectorAll(".poll-opt-input"));
+  const options = optInputs.map(inp => inp.value.trim()).filter(Boolean);
+  if (options.length === 0) {
+    msgEl.className = "small mb-2 text-danger";
+    msgEl.textContent = "Please fill in at least one option.";
+    return;
+  }
+  const res = await fetch(`/api/v1/sessions/${CODE}/polls/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       preset_type: "CUSTOM",
-      question: document.getElementById("poll-q").value,
-      options: document.getElementById("poll-opts").value,
+      question,
+      options,
+      launch_now: launchNow,
     }),
   });
-  document.getElementById("poll-q").value = "";
-  document.getElementById("poll-opts").value = "";
-  refreshLecturer();
+  const data = await res.json();
+  if (res.ok) {
+    questionEl.value = "";
+    optInputs.forEach(inp => { inp.value = ""; });
+    msgEl.className = launchNow ? "small mb-2" : "small mb-2 text-success fw-semibold";
+    msgEl.textContent = launchNow ? "" : "Saved to Prepared Polls.";
+    refreshLecturer();
+  } else {
+    msgEl.className = "small mb-2 text-danger";
+    msgEl.textContent = data.detail || "Could not save poll.";
+  }
+}
+
+document.getElementById("custom-poll-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await submitCustomPoll(true);
+});
+
+document.getElementById("save-poll-btn").addEventListener("click", async () => {
+  await submitCustomPoll(false);
 });
 
 document.getElementById("summary-gen-form").addEventListener("submit", async (e) => {
@@ -448,7 +634,7 @@ document.getElementById("summary-gen-form").addEventListener("submit", async (e)
   const genBtn = document.getElementById("summary-gen-btn");
   genBtn.disabled = true;
   msg.className = "small mb-2 text-secondary";
-  msg.textContent = "Generating Gemini 3.5 Flash-Lite summary draft...";
+  msg.textContent = "Generating AI summary draft...";
   try {
     const fileEl = document.getElementById("summary-file");
     let res;
@@ -471,7 +657,7 @@ document.getElementById("summary-gen-form").addEventListener("submit", async (e)
       populateSummaryEditor(data.video_summary_draft);
     } else {
       msg.className = "small mb-2 text-danger";
-      msg.textContent = data.detail || "Gemini generation failed.";
+      msg.textContent = data.detail || "Could not generate summary draft.";
     }
   } finally {
     genBtn.disabled = false;

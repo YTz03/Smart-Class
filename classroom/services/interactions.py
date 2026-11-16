@@ -110,7 +110,7 @@ class ClassroomInteractionService:
         return Comment.objects.values_list("upvotes", flat=True).get(pk=comment_id)
 
     @staticmethod
-    def moderate_comment(comment: Comment, action: str) -> Comment:
+    def moderate_comment(comment: Comment, action: str) -> Comment | None:
         act = str(action or "").strip().lower()
         if act == "resolve":
             comment.is_resolved = not comment.is_resolved
@@ -118,12 +118,15 @@ class ClassroomInteractionService:
         elif act == "pin":
             comment.is_pinned = not comment.is_pinned
             comment.save(update_fields=["is_pinned"])
+        elif act == "delete":
+            comment.delete()
+            return None
         elif act == "hide":
             comment.is_hidden = not comment.is_hidden
             comment.save(update_fields=["is_hidden"])
         else:
             raise ValidationProblemError(
-                "Invalid moderation action. Allowed: resolve, pin, hide."
+                "Invalid moderation action. Allowed: resolve, pin, delete."
             )
         return comment
 
@@ -173,6 +176,7 @@ class ClassroomInteractionService:
         preset_type: str = Poll.PresetType.CUSTOM,
         question: str = "",
         options: list[str] | None = None,
+        launch_now: bool = True,
     ) -> Poll:
         ptype = str(preset_type or Poll.PresetType.CUSTOM).strip().upper()
         if ptype in POLL_PRESETS:
@@ -185,23 +189,26 @@ class ClassroomInteractionService:
         else:
             raise ValidationProblemError(f"Unsupported poll preset '{preset_type}'.")
 
-        cleaned_opts = [str(o).strip() for o in raw_opts if str(o).strip()]
+        cleaned_opts = [
+            str(o).strip() for o in raw_opts if o is not None and str(o).strip()
+        ]
         if not final_question:
             raise ValidationProblemError("Poll question cannot be empty.")
-        if not (2 <= len(cleaned_opts) <= 5):
+        if not (1 <= len(cleaned_opts) <= 6):
             raise ValidationProblemError(
-                "Survey polls must have between 2 and 5 non-empty options."
+                "Survey polls must have between 1 and 6 non-empty options."
             )
 
         with transaction.atomic():
-            session.polls.filter(is_active=True).update(
-                is_active=False, closed_at=timezone.now()
-            )
+            if launch_now:
+                session.polls.filter(is_active=True).update(
+                    is_active=False, closed_at=timezone.now()
+                )
             poll = Poll.objects.create(
                 session=session,
                 question=final_question,
                 preset_type=ptype,
-                is_active=True,
+                is_active=bool(launch_now),
             )
             PollOption.objects.bulk_create(
                 [PollOption(poll=poll, label=label) for label in cleaned_opts]
@@ -215,6 +222,21 @@ class ClassroomInteractionService:
             poll.closed_at = timezone.now()
             poll.save(update_fields=["is_active", "closed_at"])
         return poll
+
+    @staticmethod
+    def activate_poll(poll: Poll) -> Poll:
+        with transaction.atomic():
+            poll.session.polls.filter(is_active=True).exclude(pk=poll.pk).update(
+                is_active=False, closed_at=timezone.now()
+            )
+            poll.is_active = True
+            poll.closed_at = None
+            poll.save(update_fields=["is_active", "closed_at"])
+        return poll
+
+    @staticmethod
+    def delete_poll(poll: Poll) -> None:
+        poll.delete()
 
     @classmethod
     def serialize_poll(

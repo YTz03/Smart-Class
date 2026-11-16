@@ -250,8 +250,27 @@ def create_session_view(request, course_id: int):
         course=course,
         title=title,
         late_cutoff_minutes=late_cutoff,
+        status=LectureSession.Status.CLOSED,
     )
     return redirect("lecturer_session", code=session.session_code)
+
+
+@login_required
+@require_POST
+def delete_session_view(request, code: str):
+    session = get_object_or_404(
+        LectureSession.objects.select_related("course"),
+        session_code=code.strip().upper(),
+        course__lecturer=request.user,
+    )
+    course_id = session.course_id
+    session_title = session.title
+    session_code = session.session_code
+    session.delete()
+    messages.success(
+        request, f"Deleted lecture session '{session_title}' ({session_code})."
+    )
+    return redirect("course_detail", course_id=course_id)
 
 
 @login_required
@@ -369,16 +388,37 @@ def toggle_session_status_view(request, code: str):
 
 
 @login_required
+@require_POST
+def update_late_cutoff_view(request, code: str):
+    session = get_object_or_404(
+        LectureSession.objects.select_related("course"),
+        session_code=code.strip().upper(),
+        course__lecturer=request.user,
+    )
+    try:
+        late_cutoff = max(0, int(request.POST.get("late_cutoff_minutes", "15")))
+    except ValueError:
+        late_cutoff = session.late_cutoff_minutes
+    session.late_cutoff_minutes = late_cutoff
+    session.save(update_fields=["late_cutoff_minutes"])
+    messages.success(
+        request, f"Late cutoff updated to {late_cutoff} minutes."
+    )
+    return redirect("lecturer_session", code=session.session_code)
+
+
+@login_required
 def projector_view(request, code: str):
     session = get_object_or_404(
         LectureSession.objects.select_related("course"),
         session_code=code.strip().upper(),
         course__lecturer=request.user,
     )
+    site_url = request.build_absolute_uri("/").rstrip("/")
     return render(
         request,
         "classroom/projector.html",
-        {"session": session, "course": session.course},
+        {"session": session, "course": session.course, "site_url": site_url},
     )
 
 
@@ -553,7 +593,7 @@ def api_live_state(request, code: str):
             ClassroomInteractionService.serialize_poll(
                 p, viewer_is_lecturer=is_lecturer, student_id=student_id
             )
-            for p in session.polls.filter(is_active=False)[:10]
+            for p in session.polls.filter(is_active=False, closed_at__isnull=False)[:10]
         ]
 
         payload = {
@@ -601,6 +641,14 @@ def api_live_state(request, code: str):
             payload["attendance_rows"] = _build_attendance_rows_json(
                 session, search_q=search_q, status_filter=status_filter
             )
+            payload["prepared_polls"] = [
+                ClassroomInteractionService.serialize_poll(
+                    p, viewer_is_lecturer=True
+                )
+                for p in session.polls.filter(
+                    is_active=False, closed_at__isnull=True
+                ).order_by("created_at")
+            ]
             payload["draft_summary"] = session.video_summary_draft
         return JsonResponse(payload, status=200)
     except SmartClassError as exc:
@@ -913,7 +961,7 @@ def api_upvote_comment(request, comment_id: int):
 
 
 @csrf_exempt
-@require_http_methods(["PATCH", "POST"])
+@require_http_methods(["PATCH", "POST", "DELETE"])
 def api_moderate_comment(request, comment_id: int):
     try:
         comment = (
@@ -925,9 +973,14 @@ def api_moderate_comment(request, comment_id: int):
             raise NotFoundProblemError(f"Comment {comment_id} not found.")
         _require_course_lecturer(request, comment.session.course)
         data = _json_body(request)
-        updated = ClassroomInteractionService.moderate_comment(
-            comment, data.get("action", "")
+        action = (
+            "delete"
+            if request.method == "DELETE"
+            else data.get("action", "")
         )
+        updated = ClassroomInteractionService.moderate_comment(comment, action)
+        if updated is None:
+            return JsonResponse({"id": comment_id, "deleted": True}, status=200)
         return JsonResponse(
             {
                 "id": updated.id,
@@ -956,6 +1009,7 @@ def api_launch_poll(request, code: str):
             preset_type=data.get("preset_type", Poll.PresetType.CUSTOM),
             question=data.get("question", ""),
             options=raw_options,
+            launch_now=bool(data.get("launch_now", True)),
         )
         return JsonResponse(
             ClassroomInteractionService.serialize_poll(poll, viewer_is_lecturer=True),
@@ -998,6 +1052,41 @@ def api_close_poll(request, poll_id: int):
             ClassroomInteractionService.serialize_poll(poll, viewer_is_lecturer=True),
             status=200,
         )
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+@csrf_exempt
+@require_POST
+def api_activate_poll(request, poll_id: int):
+    try:
+        poll = Poll.objects.select_related("session", "session__course").filter(
+            pk=poll_id
+        ).first()
+        if poll is None:
+            raise NotFoundProblemError(f"Poll {poll_id} not found.")
+        _require_course_lecturer(request, poll.session.course)
+        ClassroomInteractionService.activate_poll(poll)
+        return JsonResponse(
+            ClassroomInteractionService.serialize_poll(poll, viewer_is_lecturer=True),
+            status=200,
+        )
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+@csrf_exempt
+@require_http_methods(["DELETE", "POST"])
+def api_delete_poll(request, poll_id: int):
+    try:
+        poll = Poll.objects.select_related("session", "session__course").filter(
+            pk=poll_id
+        ).first()
+        if poll is None:
+            raise NotFoundProblemError(f"Poll {poll_id} not found.")
+        _require_course_lecturer(request, poll.session.course)
+        ClassroomInteractionService.delete_poll(poll)
+        return JsonResponse({"deleted": True, "id": poll_id}, status=200)
     except SmartClassError as exc:
         return _handle_api_error(exc, request)
 

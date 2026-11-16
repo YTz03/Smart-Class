@@ -161,9 +161,13 @@ class LectureSession(models.Model):
         self.save(update_fields=["status", "closed_at"])
 
     def reopen_session(self) -> None:
+        update_fields = ["status", "closed_at"]
+        if self.closed_at is None:
+            self.started_at = timezone.now()
+            update_fields.append("started_at")
         self.status = self.Status.ACTIVE
         self.closed_at = None
-        self.save(update_fields=["status", "closed_at"])
+        self.save(update_fields=update_fields)
 
 
 class AttendanceRecord(models.Model):

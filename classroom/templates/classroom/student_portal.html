@@ -46,7 +46,7 @@
       <p class="small text-muted mb-3">Enter the rotating 4-digit PIN displayed on the projector screen, or scan the QR code.</p>
       <form id="checkin-form" class="row g-2">
         <div class="col-md-8">
-          <input type="text" id="checkin-token" class="form-control form-control-lg font-mono" value="{{ prefill_token }}" placeholder="4-digit PIN (or scanned QR token)" required>
+          <input type="text" id="checkin-token" class="form-control form-control-lg font-mono" value="{{ prefill_token }}" placeholder="Enter 4-digit PIN" required>
         </div>
         <div class="col-md-4 d-grid">
           <button type="submit" class="btn btn-success btn-lg">
@@ -145,6 +145,9 @@ const nameEl = document.getElementById("stu-name");
 sidEl.value = localStorage.getItem("smartclass_student_id") || "";
 nameEl.value = localStorage.getItem("smartclass_student_name") || "";
 
+const tokenEl = document.getElementById("checkin-token");
+let autoCheckInDone = false;
+
 function persistStudentId() {
   const sid = sidEl.value.trim();
   const sname = nameEl.value.trim();
@@ -152,34 +155,64 @@ function persistStudentId() {
   localStorage.setItem("smartclass_student_name", sname);
   return { sid, sname };
 }
-document.getElementById("save-id-btn").addEventListener("click", () => {
-  persistStudentId();
-  refreshStudent();
-});
 
-document.getElementById("checkin-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+async function submitCheckIn() {
   const { sid, sname } = persistStudentId();
+  const token = tokenEl.value.trim();
   const msg = document.getElementById("checkin-msg");
+  if (!sid || !sname) {
+    msg.className = "mt-3 alert alert-info";
+    msg.textContent = "QR scanned! Enter your Student ID and Full Name above and click Save ID to check in.";
+    (!sid ? sidEl : nameEl).focus();
+    return;
+  }
+  if (!token) {
+    msg.className = "mt-3 alert alert-warning";
+    msg.textContent = "Please enter the 4-digit PIN.";
+    return;
+  }
+  msg.className = "mt-3 alert alert-secondary";
+  msg.textContent = "Checking in...";
   const res = await fetch(`/api/v1/sessions/${CODE}/checkin/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       student_id: sid,
       student_name: sname,
-      token: document.getElementById("checkin-token").value.trim(),
+      token,
     }),
   });
   const data = await res.json();
   if (res.ok) {
+    autoCheckInDone = true;
     msg.className = "mt-3 alert alert-success";
     const note = data.not_on_roster ? " (Pending lecturer roster approval)" : "";
     msg.textContent = `Checked in as ${data.status}${note}.`;
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
   } else {
     msg.className = "mt-3 alert alert-danger";
     msg.textContent = data.detail || "Check-in failed.";
   }
+}
+
+document.getElementById("save-id-btn").addEventListener("click", () => {
+  persistStudentId();
+  if (tokenEl.value.trim() && !autoCheckInDone) {
+    submitCheckIn();
+  }
+  refreshStudent();
 });
+
+document.getElementById("checkin-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await submitCheckIn();
+});
+
+if (tokenEl.value.trim()) {
+  submitCheckIn();
+}
 
 document.getElementById("qa-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -285,7 +318,7 @@ async function refreshStudent() {
     card.className = `card p-3 ${c.is_resolved ? "border-success" : ""}`;
     const top = document.createElement("div");
     top.className = "d-flex justify-content-between small text-muted mb-1";
-    top.textContent = `[${c.category}] ${c.author_display}${c.is_pinned ? " • Pinned" : ""}${c.is_resolved ? " • Resolved" : ""}`;
+    top.textContent = `[${c.category}] ${c.author_display}${c.is_pinned ? " • 📌 Pinned" : ""}${c.is_resolved ? " • ✓ Resolved" : ""}`;
     const body = document.createElement("p");
     body.className = "mb-2"; body.dir = "auto"; body.textContent = c.body;
     const row = document.createElement("div");
