@@ -1,11 +1,24 @@
 {% extends "classroom/base.html" %}
 {% block title %}{% if has_access %}{{ assignment.title }}{% else %}{{ course.code }}{% endif %} — Homework Portal{% endblock %}
 {% block content %}
+<div class="mb-3 d-flex flex-wrap gap-2">
+  <a href="{% url 'student_course_detail' course.id %}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>Back to {{ course.code }}
+  </a>
+  <a href="{% url 'student_hub' %}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-collection me-1"></i>My Courses
+  </a>
+</div>
 {% if not has_access %}
 <div class="sc-section-header mb-4">
-  <div class="d-flex align-items-center gap-2 mb-1">
+  <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
     <span class="sc-pill sc-pill-indigo font-mono">{{ course.code }}</span>
     <span class="sc-pill sc-pill-neutral">Student Homework Portal</span>
+    {% if assignment.due_at %}
+      <span class="sc-pill sc-pill-warning font-mono"><i class="bi bi-clock me-1"></i>Due: {{ assignment.due_at|date:"d/m/Y H:i" }}</span>
+    {% else %}
+      <span class="sc-pill sc-pill-neutral">No Deadline</span>
+    {% endif %}
   </div>
   <h1 class="h3 fw-bold mb-2" dir="auto">{{ course.code }} — Verify Course Access</h1>
   <p class="text-muted small mb-0">Homework materials and submissions are restricted to students on the course roster or approved by the lecturer during a class session.</p>
@@ -32,9 +45,14 @@
 </div>
 {% else %}
 <div class="sc-section-header mb-4">
-  <div class="d-flex align-items-center gap-2 mb-1">
+  <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
     <span class="sc-pill sc-pill-indigo font-mono">{{ course.code }}</span>
     <span class="sc-pill sc-pill-neutral">Student Homework Portal</span>
+    {% if assignment.due_at %}
+      <span class="sc-pill sc-pill-warning font-mono"><i class="bi bi-clock me-1"></i>Due: {{ assignment.due_at|date:"d/m/Y H:i" }}</span>
+    {% else %}
+      <span class="sc-pill sc-pill-neutral">No Deadline</span>
+    {% endif %}
   </div>
   <h1 class="h3 fw-bold mb-2" dir="auto">{{ course.code }} — {{ assignment.title }}</h1>
   {% if assignment.prompt %}
@@ -91,18 +109,29 @@
   <div class="col-lg-6">
     <div class="card p-4 h-100">
       <h2 class="h5 fw-bold mb-3"><i class="bi bi-cloud-upload text-primary me-2"></i>Submit Your Solution</h2>
-      <form id="hw-submit-form">
-        <div class="row g-2 mb-3">
-          <div class="col-sm-6">
-            <label class="form-label small fw-semibold">Israeli ID Number</label>
-            <input type="text" id="hw-sid" class="form-control font-mono" inputmode="numeric" maxlength="9" placeholder="9-digit ID (e.g. 318920105)" required>
-          </div>
-          <div class="col-sm-6">
-            <label class="form-label small fw-semibold">Full Name</label>
-            <input type="text" id="hw-name" class="form-control" dir="auto" placeholder="First & Last Name" required>
-          </div>
+      <div class="row g-2 mb-3">
+        <div class="col-sm-6">
+          <label class="form-label small fw-semibold">Israeli ID Number</label>
+          <input type="text" id="hw-sid" value="{{ verified_student_id }}" class="form-control font-mono bg-light text-secondary" readonly tabindex="-1">
         </div>
+        <div class="col-sm-6">
+          <label class="form-label small fw-semibold">Full Name</label>
+          <input type="text" id="hw-name" value="{{ verified_student_name }}" class="form-control bg-light text-secondary" dir="auto" readonly tabindex="-1">
+        </div>
+      </div>
 
+      {% if assignment.is_past_due %}
+        {% if existing_submission %}
+        <div id="hw-deadline-passed-alert" class="alert alert-secondary mb-0">
+          <i class="bi bi-lock me-2"></i><strong>Deadline passed.</strong> Your submission was received on time and is locked for grading.
+        </div>
+        {% else %}
+        <div id="hw-deadline-passed-alert" class="alert alert-danger mb-0">
+          <i class="bi bi-exclamation-octagon me-2"></i><strong>Deadline passed without submission.</strong> Submissions are closed for this assignment.
+        </div>
+        {% endif %}
+      {% else %}
+      <form id="hw-submit-form">
         <div class="p-3 rounded-3 bg-light border mb-3">
           <label class="form-label small fw-bold mb-1">Option A — Public GitHub Repository URL</label>
           <input type="url" id="hw-github" class="form-control" placeholder="https://github.com/username/project">
@@ -118,8 +147,12 @@
         <button type="submit" class="btn btn-primary btn-lg w-100">
           <i class="bi bi-send me-2"></i>Submit Homework
         </button>
+        <button type="button" id="delete-hw-sub-btn" class="btn btn-outline-danger w-100 mt-2 {% if not existing_submission %}d-none{% endif %}">
+          <i class="bi bi-trash me-2"></i>Delete Submission
+        </button>
       </form>
       <div id="hw-submit-msg" class="mt-3"></div>
+      {% endif %}
     </div>
   </div>
 
@@ -131,9 +164,28 @@
           <i class="bi bi-arrow-clockwise me-1"></i>Refresh My Score
         </button>
       </div>
-      <div id="hw-review-box" class="alert alert-light border mb-0">
-        Enter your Student ID &amp; Full Name and click "Refresh My Score" once the lecturer runs batch review.
+      {% if existing_submission and assignment.results_published and existing_submission.score is not None %}
+      <div id="hw-review-box" class="p-4 rounded-4 bg-light border">
+        <div class="d-inline-flex align-items-baseline gap-2 px-3 py-2 rounded-3 bg-white border mb-3">
+          <span class="h3 fw-bold text-primary mb-0 font-mono">Score: {{ existing_submission.score }} / 100</span>
+        </div>
+        <div class="small text-uppercase fw-bold text-muted mb-1">Feedback</div>
+        <p dir="auto" class="text-dark mb-3">{{ existing_submission.qualitative_feedback }}</p>
+        <div class="small text-muted border-top pt-2" dir="auto">How Your Work Compares: {{ existing_submission.anonymized_peer_insight }}</div>
       </div>
+      {% elif existing_submission %}
+      <div id="hw-review-box" class="alert alert-info mb-0">
+        Submission received. Your grade and feedback will appear once your lecturer grades the assignment.
+      </div>
+      {% elif assignment.is_past_due %}
+      <div id="hw-review-box" class="alert alert-danger mb-0">
+        Deadline passed without submission.
+      </div>
+      {% else %}
+      <div id="hw-review-box" class="alert alert-light border mb-0">
+        You have not submitted this assignment yet. Your score and feedback will be shown here once you submit and your lecturer runs batch review.
+      </div>
+      {% endif %}
     </div>
   </div>
 </div>
@@ -160,66 +212,47 @@ if (!hasGateError && !gateSidInput.value.trim()) {
 {% else %}
 const sidInput = document.getElementById("hw-sid");
 const nameInput = document.getElementById("hw-name");
-sidInput.value = localStorage.getItem("smartclass_student_id") || "{{ verified_student_id|escapejs }}";
-nameInput.value = localStorage.getItem("smartclass_student_name") || "";
+sidInput.value = "{{ verified_student_id|default:''|escapejs }}" || localStorage.getItem("smartclass_student_id") || "";
+nameInput.value = "{{ verified_student_name|default:''|escapejs }}" || localStorage.getItem("smartclass_student_name") || "";
 
 function saveIdentity() {
   localStorage.setItem("smartclass_student_id", sidInput.value.trim());
   localStorage.setItem("smartclass_student_name", nameInput.value.trim());
 }
 
-document.getElementById("hw-submit-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  saveIdentity();
-  const msg = document.getElementById("hw-submit-msg");
-  const fileEl = document.getElementById("hw-file");
-  let res;
-  if (fileEl.files.length > 0) {
-    const fd = new FormData();
-    fd.append("student_id", sidInput.value.trim());
-    fd.append("student_name", nameInput.value.trim());
-    fd.append("github_url", document.getElementById("hw-github").value.trim());
-    fd.append("file", fileEl.files[0]);
-    res = await fetch("/api/v1/homework/{{ assignment.id }}/submit/", { method: "POST", body: fd });
-  } else {
-    res = await fetch("/api/v1/homework/{{ assignment.id }}/submit/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        student_id: sidInput.value.trim(),
-        student_name: nameInput.value.trim(),
-        github_url: document.getElementById("hw-github").value.trim(),
-        code_content: document.getElementById("hw-code").value.trim(),
-      }),
-    });
-  }
-  const data = await res.json();
-  if (res.ok) {
-    msg.className = "mt-3 alert alert-success";
-    msg.textContent = "Submission received successfully!";
-  } else {
-    msg.className = "mt-3 alert alert-danger";
-    msg.textContent = data.detail || "Submission failed.";
-  }
-});
+const IS_PAST_DUE = {% if assignment.is_past_due %}true{% else %}false{% endif %};
+const NO_SUBMISSION_MSG = IS_PAST_DUE
+  ? "Deadline passed without submission."
+  : "You have not submitted this assignment yet. Your score and feedback will be shown here once you submit and your lecturer runs batch review.";
+const deleteSubBtn = document.getElementById("delete-hw-sub-btn");
+const submitForm = document.getElementById("hw-submit-form");
 
-document.getElementById("check-review-btn").addEventListener("click", async () => {
+async function fetchMyReview(isAutoLoad = false) {
   const sid = sidInput.value.trim();
   const box = document.getElementById("hw-review-box");
   if (!sid) {
-    box.className = "alert alert-warning";
-    box.textContent = "Please enter your Student ID first.";
+    if (!isAutoLoad) {
+      box.className = "alert alert-warning mb-0";
+      box.textContent = "Please enter your Student ID first.";
+    }
     return;
   }
   const res = await fetch(`/api/v1/homework/{{ assignment.id }}/my-review/?student_id=${encodeURIComponent(sid)}`);
   const data = await res.json();
   if (!res.ok) {
-    box.className = "alert alert-warning";
-    box.textContent = data.detail || "No submission found.";
+    if (res.status === 404) {
+      if (deleteSubBtn) deleteSubBtn.classList.add("d-none");
+      box.className = IS_PAST_DUE ? "alert alert-danger mb-0" : "alert alert-light border mb-0";
+      box.textContent = NO_SUBMISSION_MSG;
+    } else if (!isAutoLoad) {
+      box.className = "alert alert-warning mb-0";
+      box.textContent = data.detail || "No submission found.";
+    }
     return;
   }
+  if (deleteSubBtn) deleteSubBtn.classList.remove("d-none");
   if (data.score === null || data.score === undefined) {
-    box.className = "alert alert-info";
+    box.className = "alert alert-info mb-0";
     box.textContent = "Submission received. Your grade and feedback will appear once your lecturer grades the assignment.";
     return;
   }
@@ -247,7 +280,83 @@ document.getElementById("check-review-btn").addEventListener("click", async () =
   container.append(scoreBadge, fbTitle, fbEl, peerEl);
   box.className = "p-4 rounded-4 bg-light border";
   box.replaceChildren(container);
-});
+}
+
+if (submitForm) {
+  submitForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    saveIdentity();
+    const msg = document.getElementById("hw-submit-msg");
+    const fileEl = document.getElementById("hw-file");
+    let res;
+    if (fileEl.files.length > 0) {
+      const fd = new FormData();
+      fd.append("student_id", sidInput.value.trim());
+      fd.append("student_name", nameInput.value.trim());
+      fd.append("github_url", document.getElementById("hw-github").value.trim());
+      fd.append("file", fileEl.files[0]);
+      res = await fetch("/api/v1/homework/{{ assignment.id }}/submit/", { method: "POST", body: fd });
+    } else {
+      res = await fetch("/api/v1/homework/{{ assignment.id }}/submit/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          student_id: sidInput.value.trim(),
+          student_name: nameInput.value.trim(),
+          github_url: document.getElementById("hw-github").value.trim(),
+          code_content: document.getElementById("hw-code").value.trim(),
+        }),
+      });
+    }
+    const data = await res.json();
+    if (res.ok) {
+      document.getElementById("hw-github").value = "";
+      document.getElementById("hw-code").value = "";
+      fileEl.value = "";
+      if (deleteSubBtn) deleteSubBtn.classList.remove("d-none");
+      msg.className = "mt-3 alert alert-success";
+      msg.textContent = "Submission received successfully!";
+      await fetchMyReview(true);
+    } else {
+      msg.className = "mt-3 alert alert-danger";
+      msg.textContent = data.detail || "Submission failed.";
+    }
+  });
+}
+
+if (deleteSubBtn) {
+  deleteSubBtn.addEventListener("click", async () => {
+    if (!confirm("Delete your homework submission?")) return;
+    const sid = sidInput.value.trim();
+    const msg = document.getElementById("hw-submit-msg");
+    const box = document.getElementById("hw-review-box");
+    const res = await fetch("/api/v1/homework/{{ assignment.id }}/delete-submission/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ student_id: sid }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      deleteSubBtn.classList.add("d-none");
+      document.getElementById("hw-github").value = "";
+      document.getElementById("hw-code").value = "";
+      document.getElementById("hw-file").value = "";
+      msg.className = "mt-3 alert alert-info";
+      msg.textContent = "Your submission has been deleted.";
+      box.className = "alert alert-light border mb-0";
+      box.textContent = NO_SUBMISSION_MSG;
+    } else {
+      msg.className = "mt-3 alert alert-danger";
+      msg.textContent = data.detail || "Could not delete submission.";
+    }
+  });
+}
+
+document.getElementById("check-review-btn").addEventListener("click", () => fetchMyReview(false));
+
+if (sidInput.value.trim()) {
+  fetchMyReview(true);
+}
 {% endif %}
 </script>
 {% endblock %}

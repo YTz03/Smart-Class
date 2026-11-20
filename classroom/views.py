@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 import secrets
 from urllib.parse import quote, unquote
@@ -455,6 +456,28 @@ def delete_session_view(request, code: str):
     return redirect("course_detail", course_id=course_id)
 
 
+def _parse_homework_due_at(post_data) -> datetime | None:
+    if post_data.get("no_deadline"):
+        return None
+    raw_date = str(post_data.get("due_date", "")).strip()
+    raw_time = str(post_data.get("due_time", "")).strip()
+    if raw_date:
+        raw_due = f"{raw_date}T{raw_time or '23:59'}"
+    else:
+        raw_due = str(post_data.get("due_at", "")).strip()
+    if not raw_due:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw_due)
+    except ValueError as exc:
+        raise ValidationProblemError("Invalid deadline date/time format.") from exc
+    if timezone.is_naive(dt):
+        dt = timezone.make_aware(dt, timezone.get_current_timezone())
+    if dt <= timezone.now():
+        raise ValidationProblemError("Deadline must be in the future.")
+    return dt
+
+
 @login_required
 @require_POST
 def create_homework_view(request, course_id: int):
@@ -472,19 +495,80 @@ def create_homework_view(request, course_id: int):
         )
         return redirect("course_detail", course_id=course.id)
 
-    parsed_doc = None
-    if uploaded:
-        try:
-            parsed_doc = HomeworkDocService.parse_uploaded_document(uploaded)
-        except SmartClassError as exc:
-            messages.error(request, exc.detail)
-            return redirect("course_detail", course_id=course.id)
+    try:
+        due_at = _parse_homework_due_at(request.POST)
+        parsed_doc = (
+            HomeworkDocService.parse_uploaded_document(uploaded) if uploaded else None
+        )
+    except SmartClassError as exc:
+        messages.error(request, exc.detail)
+        return redirect("course_detail", course_id=course.id)
 
-    hw = HomeworkAssignment(course=course, title=title, prompt=prompt)
+    hw = HomeworkAssignment(course=course, title=title, prompt=prompt, due_at=due_at)
     if parsed_doc is not None:
         HomeworkDocService.apply_attachment(hw, parsed_doc, save=False)
     hw.save()
     return redirect("lecturer_homework", hw_id=hw.id)
+
+
+@login_required
+@require_POST
+def edit_homework_view(request, hw_id: int):
+    hw = get_object_or_404(
+        HomeworkAssignment.objects.select_related("course"),
+        pk=hw_id,
+        course__lecturer=request.user,
+    )
+    redirect_response = (
+        redirect("lecturer_homework", hw_id=hw.id)
+        if request.POST.get("next", "").strip() == "detail"
+        else redirect("course_detail", course_id=hw.course_id)
+    )
+    title = request.POST.get("title", "").strip()
+    prompt = request.POST.get("prompt", "").strip()
+    uploaded = request.FILES.get("assignment_file")
+    if not title:
+        messages.error(request, "Assignment Title is required.")
+        return redirect_response
+    if not prompt and not uploaded and not hw.has_attachment:
+        messages.error(
+            request,
+            "Provide either Prompt & Rubric text or keep/upload an assignment document.",
+        )
+        return redirect_response
+
+    try:
+        due_at = _parse_homework_due_at(request.POST)
+        parsed_doc = (
+            HomeworkDocService.parse_uploaded_document(uploaded) if uploaded else None
+        )
+    except SmartClassError as exc:
+        messages.error(request, exc.detail)
+        return redirect_response
+
+    hw.title = title
+    hw.prompt = prompt
+    hw.due_at = due_at
+    if parsed_doc is not None:
+        HomeworkDocService.apply_attachment(hw, parsed_doc, save=False)
+    hw.save()
+    messages.success(request, f"Updated assignment '{hw.title}'.")
+    return redirect_response
+
+
+@login_required
+@require_POST
+def delete_homework_view(request, hw_id: int):
+    hw = get_object_or_404(
+        HomeworkAssignment.objects.select_related("course"),
+        pk=hw_id,
+        course__lecturer=request.user,
+    )
+    course_id = hw.course_id
+    hw_title = hw.title
+    hw.delete()
+    messages.success(request, f"Deleted assignment '{hw_title}'.")
+    return redirect("course_detail", course_id=course_id)
 
 
 @login_required
@@ -638,6 +722,312 @@ def lecturer_homework_view(request, hw_id: int):
 # ---------------------------------------------------------------------------
 
 
+def _resolve_student_courses_and_name(
+    student_id: str,
+) -> tuple[str, str, list[Course]]:
+    raw_sid = str(student_id or "").strip()
+    norm_sid = StudentIdentityValidator.normalize_id_for_lookup(raw_sid)
+    candidate_ids = [val for val in dict.fromkeys([raw_sid, norm_sid]) if val]
+    if not candidate_ids:
+        return ("", "", [])
+
+    roster_entries = list(
+        CourseRosterEntry.objects.filter(student_id__in=candidate_ids).select_related(
+            "course"
+        )
+    )
+    approved_records = list(
+        AttendanceRecord.objects.filter(
+            student_id__in=candidate_ids,
+            approval_status=AttendanceRecord.ApprovalStatus.APPROVED,
+        ).select_related("session__course")
+    )
+    course_ids = {r.course_id for r in roster_entries} | {
+        a.session.course_id for a in approved_records
+    }
+    resolved_name = ""
+    canonical_sid = norm_sid or raw_sid
+    if roster_entries:
+        resolved_name = roster_entries[0].full_name
+        canonical_sid = roster_entries[0].student_id
+    elif approved_records:
+        resolved_name = approved_records[0].student_name
+        canonical_sid = approved_records[0].student_id
+
+    if not course_ids:
+        return (canonical_sid, resolved_name, [])
+
+    courses = list(
+        Course.objects.filter(id__in=course_ids)
+        .select_related("lecturer")
+        .prefetch_related("sessions", "assignments")
+        .distinct()
+    )
+    return (canonical_sid, resolved_name, courses)
+
+
+def _validate_hub_student_id(raw_student_id: str) -> str:
+    raw = str(raw_student_id or "").strip()
+    if not raw:
+        raise ValidationProblemError("Student ID is required.")
+    norm = StudentIdentityValidator.normalize_id_for_lookup(raw)
+    candidate_ids = [val for val in dict.fromkeys([raw, norm]) if val]
+    roster_match = CourseRosterEntry.objects.filter(
+        student_id__in=candidate_ids
+    ).first()
+    if roster_match is not None:
+        return roster_match.student_id
+    approved_match = AttendanceRecord.objects.filter(
+        student_id__in=candidate_ids,
+        approval_status=AttendanceRecord.ApprovalStatus.APPROVED,
+    ).first()
+    if approved_match is not None:
+        return approved_match.student_id
+    return StudentIdentityValidator.validate_israeli_id(raw)
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+def student_hub_view(request):
+    id_error = ""
+    join_error = ""
+    entered_student_id = ""
+    entered_code = ""
+    saved_sid, saved_sname = _get_saved_student_identity(request)
+
+    if request.method == "POST":
+        action = request.POST.get("action", "").strip().lower()
+        if action == "clear":
+            resp = redirect("student_hub")
+            _clear_student_cookies(resp)
+            return resp
+        if "session_code" in request.POST:
+            entered_code = request.POST.get("session_code", "").strip().upper()
+            if entered_code:
+                if LectureSession.objects.filter(session_code=entered_code).exists():
+                    return redirect("student_portal", code=entered_code)
+                join_error = f"Session code '{entered_code}' was not found. Please check the code shown on the classroom screen."
+        else:
+            entered_student_id = request.POST.get("student_id", "").strip()
+            try:
+                canonical_sid = _validate_hub_student_id(entered_student_id)
+                resolved_sid, resolved_name, _ = _resolve_student_courses_and_name(
+                    canonical_sid
+                )
+                resp = redirect("student_hub")
+                _set_student_cookie(
+                    resp, resolved_sid or canonical_sid, resolved_name or saved_sname
+                )
+                return resp
+            except ValidationProblemError as exc:
+                id_error = exc.detail
+                resp = render(
+                    request,
+                    "classroom/student_hub.html",
+                    {
+                        "student_id": "",
+                        "student_name": "",
+                        "entered_student_id": entered_student_id,
+                        "entered_code": entered_code,
+                        "id_error": id_error,
+                        "join_error": join_error,
+                        "course_cards": [],
+                    },
+                )
+                _clear_student_cookies(resp)
+                return resp
+
+    resolved_sid = ""
+    resolved_name = ""
+    course_cards = []
+    if saved_sid:
+        resolved_sid, lookup_name, courses = _resolve_student_courses_and_name(saved_sid)
+        resolved_name = lookup_name or saved_sname
+        for course in courses:
+            sessions = list(course.sessions.all())
+            live_sessions = [s for s in sessions if s.is_active()]
+            assignments = list(course.assignments.all())
+            course_cards.append(
+                {
+                    "course": course,
+                    "lessons_count": len(sessions),
+                    "live_count": len(live_sessions),
+                    "live_sessions": live_sessions,
+                    "summaries_count": sum(
+                        1
+                        for s in sessions
+                        if s.summary_status == LectureSession.SummaryStatus.PUBLISHED
+                        and bool(s.video_summary_published)
+                    ),
+                    "homework_count": len(assignments),
+                }
+            )
+
+    resp = render(
+        request,
+        "classroom/student_hub.html",
+        {
+            "student_id": resolved_sid or saved_sid,
+            "student_name": resolved_name,
+            "entered_student_id": entered_student_id,
+            "entered_code": entered_code,
+            "id_error": id_error,
+            "join_error": join_error,
+            "course_cards": course_cards,
+        },
+    )
+    if saved_sid and resolved_name and resolved_name != saved_sname:
+        _set_student_cookie(resp, resolved_sid or saved_sid, resolved_name)
+    return resp
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+def student_course_detail_view(request, course_id: int):
+    course = get_object_or_404(
+        Course.objects.select_related("lecturer"), pk=course_id
+    )
+    gate_error = ""
+    access_status = "UNIDENTIFIED"
+    entered_student_id = ""
+    saved_sid, saved_sname = _get_saved_student_identity(request)
+
+    if request.method == "POST":
+        if request.POST.get("action", "").strip().lower() == "clear":
+            resp = redirect("student_hub")
+            _clear_student_cookies(resp)
+            return resp
+        entered_student_id = request.POST.get("student_id", "").strip()
+        try:
+            normalized_id = _validate_hub_student_id(entered_student_id)
+            allowed, access_status, access_message = _student_course_access_details(
+                course, normalized_id
+            )
+            if allowed:
+                canonical_sid, resolved_name, _ = _resolve_student_courses_and_name(
+                    normalized_id
+                )
+                resp = redirect("student_course_detail", course_id=course.id)
+                _set_student_cookie(
+                    resp, canonical_sid or normalized_id, resolved_name or saved_sname
+                )
+                return resp
+            gate_error = access_message
+        except ValidationProblemError as exc:
+            gate_error = exc.detail
+            access_status = "INVALID_ID"
+        resp = render(
+            request,
+            "classroom/student_course_detail.html",
+            {
+                "course": course,
+                "has_access": False,
+                "gate_error": gate_error,
+                "access_status": access_status,
+                "entered_student_id": entered_student_id,
+                "student_id": "",
+                "student_name": "",
+                "lesson_items": [],
+                "homework_items": [],
+            },
+        )
+        _clear_student_cookies(resp)
+        return resp
+
+    sid = _get_student_id_from_request(request)
+    has_access, access_status, gate_message = _student_course_access_details(course, sid)
+    if not has_access:
+        if sid:
+            gate_error = gate_message
+            entered_student_id = sid
+        return render(
+            request,
+            "classroom/student_course_detail.html",
+            {
+                "course": course,
+                "has_access": False,
+                "gate_error": gate_error,
+                "access_status": access_status,
+                "entered_student_id": entered_student_id,
+                "student_id": "",
+                "student_name": "",
+                "lesson_items": [],
+                "homework_items": [],
+            },
+        )
+
+    canonical_sid, lookup_name, _ = _resolve_student_courses_and_name(sid)
+    student_name = lookup_name or saved_sname
+    cand_ids = [
+        val
+        for val in dict.fromkeys(
+            [sid, canonical_sid, StudentIdentityValidator.normalize_id_for_lookup(sid)]
+        )
+        if val
+    ]
+    att_by_session = {
+        rec.session_id: rec
+        for rec in AttendanceRecord.objects.filter(
+            session__course=course, student_id__in=cand_ids
+        )
+    }
+    sub_by_hw = {
+        sub.assignment_id: sub
+        for sub in HomeworkSubmission.objects.filter(
+            assignment__course=course, student_id__in=cand_ids
+        )
+    }
+
+    lesson_items = []
+    for sess in course.sessions.all():
+        sess_allowed, _, _ = _student_session_access_details(sess, canonical_sid or sid)
+        lesson_items.append(
+            {
+                "session": sess,
+                "is_live": sess.is_active(),
+                "has_published_summary": (
+                    sess.summary_status == LectureSession.SummaryStatus.PUBLISHED
+                    and bool(sess.video_summary_published)
+                ),
+                "attendance_record": att_by_session.get(sess.id),
+                "session_access_allowed": sess_allowed,
+                "qa_count": sess.comments.filter(is_hidden=False).count(),
+            }
+        )
+
+    homework_items = []
+    for hw in course.assignments.all():
+        sub = sub_by_hw.get(hw.id)
+        homework_items.append(
+            {
+                "assignment": hw,
+                "submission": sub,
+                "show_grade": bool(
+                    sub and hw.results_published and sub.score is not None
+                ),
+            }
+        )
+
+    resp = render(
+        request,
+        "classroom/student_course_detail.html",
+        {
+            "course": course,
+            "has_access": True,
+            "gate_error": "",
+            "access_status": access_status,
+            "entered_student_id": "",
+            "student_id": canonical_sid or sid,
+            "student_name": student_name,
+            "lesson_items": lesson_items,
+            "homework_items": homework_items,
+        },
+    )
+    if sid and student_name and student_name != saved_sname:
+        _set_student_cookie(resp, canonical_sid or sid, student_name)
+    return resp
+
+
 @never_cache
 def student_portal_view(request, code: str):
     session = get_object_or_404(
@@ -684,8 +1074,13 @@ def student_homework_view(request, hw_id: int):
                 hw.course, normalized_id
             )
             if is_lecturer_preview or allowed:
+                canonical_sid, resolved_name, _ = _resolve_student_courses_and_name(
+                    normalized_id
+                )
                 resp = redirect("student_homework", hw_id=hw.id)
-                _set_student_cookie(resp, normalized_id)
+                _set_student_cookie(
+                    resp, canonical_sid or normalized_id, resolved_name
+                )
                 return resp
             gate_error = access_message
         except ValidationProblemError as exc:
@@ -708,6 +1103,10 @@ def student_homework_view(request, hw_id: int):
         return resp
 
     sid = _get_student_id_from_request(request)
+    saved_sid, saved_sname = _get_saved_student_identity(request)
+    verified_sid = ""
+    verified_name = ""
+    existing_sub = None
     if is_lecturer_preview:
         has_access = True
         access_status = "LECTURER"
@@ -718,6 +1117,25 @@ def student_homework_view(request, hw_id: int):
         if sid and not has_access:
             gate_error = gate_message
             entered_student_id = sid
+        elif has_access and sid:
+            canonical_sid, lookup_name, _ = _resolve_student_courses_and_name(sid)
+            verified_sid = canonical_sid or sid
+            verified_name = lookup_name or saved_sname
+            cand_ids = [
+                val
+                for val in dict.fromkeys(
+                    [
+                        sid,
+                        verified_sid,
+                        StudentIdentityValidator.normalize_id_for_lookup(sid),
+                    ]
+                )
+                if val
+            ]
+            if cand_ids:
+                existing_sub = HomeworkSubmission.objects.filter(
+                    assignment=hw, student_id__in=cand_ids
+                ).first()
 
     return render(
         request,
@@ -730,7 +1148,9 @@ def student_homework_view(request, hw_id: int):
             "access_status": access_status,
             "entered_student_id": entered_student_id,
             "is_lecturer_preview": is_lecturer_preview,
-            "verified_student_id": sid if (has_access and not is_lecturer_preview) else "",
+            "verified_student_id": verified_sid,
+            "verified_student_name": verified_name,
+            "existing_submission": existing_sub,
         },
     )
 
@@ -857,6 +1277,19 @@ def api_live_state(request, code: str):
             session, student_id
         )
         can_view_content = is_lecturer or access_allowed
+        student_att = (
+            AttendanceRecord.objects.filter(
+                session=session, student_id=student_id
+            ).first()
+            if (student_id and not is_lecturer)
+            else None
+        )
+        is_checked_in = bool(
+            student_att is not None
+            and student_att.status
+            in (AttendanceRecord.Status.PRESENT, AttendanceRecord.Status.LATE)
+            and student_att.approval_status != AttendanceRecord.ApprovalStatus.REJECTED
+        )
 
         payload = {
             "session_code": session.session_code,
@@ -871,6 +1304,11 @@ def api_live_state(request, code: str):
                 "status": "LECTURER" if is_lecturer else access_status,
                 "student_id": student_id,
                 "message": "Lecturer view." if is_lecturer else access_message,
+            },
+            "student_checkin": {
+                "checked_in": is_checked_in,
+                "status": student_att.status if student_att else None,
+                "approval_status": student_att.approval_status if student_att else None,
             },
             "active_poll": None,
             "poll_history": [],
@@ -1581,6 +2019,10 @@ def api_submit_homework(request, hw_id: int):
 
         sid = StudentIdentityValidator.normalize_id_for_lookup(sid)
         _require_course_student_access(request, assignment.course, sid)
+        if assignment.is_past_due:
+            raise ValidationProblemError(
+                "The submission deadline for this assignment has passed."
+            )
         sid, name = StudentIdentityValidator.validate_id_and_name(sid, name)
         if not github_url and not code_content:
             raise ValidationProblemError(
@@ -1699,5 +2141,42 @@ def api_my_homework_review(request, hw_id: int):
         if not _is_course_lecturer(request, assignment.course):
             _set_student_cookie(resp, sid, student_name=sub.student_name)
         return resp
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+@csrf_exempt
+@require_http_methods(["POST", "DELETE"])
+def api_delete_homework_submission(request, hw_id: int):
+    try:
+        assignment = (
+            HomeworkAssignment.objects.select_related("course")
+            .filter(pk=hw_id)
+            .first()
+        )
+        if assignment is None:
+            raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
+        data = _json_body(request) if request.body else {}
+        sid = StudentIdentityValidator.normalize_id_for_lookup(
+            _get_student_id_from_request(request, data)
+        )
+        _require_course_student_access(request, assignment.course, sid)
+        if assignment.is_past_due:
+            raise ValidationProblemError(
+                "The submission deadline for this assignment has passed."
+            )
+        sid = StudentIdentityValidator.validate_israeli_id(sid)
+        sub = HomeworkSubmission.objects.filter(
+            assignment=assignment, student_id=sid
+        ).first()
+        if sub is None:
+            raise NotFoundProblemError(
+                f"No homework submission found for Student ID '{sid}'."
+            )
+        sub.delete()
+        return JsonResponse(
+            {"deleted": True, "student_id": sid},
+            status=200,
+        )
     except SmartClassError as exc:
         return _handle_api_error(exc, request)

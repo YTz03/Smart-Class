@@ -1,6 +1,14 @@
 {% extends "classroom/base.html" %}
 {% block title %}{{ course.code }} ({{ session.session_code }}) — Student Portal{% endblock %}
 {% block content %}
+<div class="mb-2 d-flex flex-wrap gap-2">
+  <a href="{% url 'student_course_detail' course.id %}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>Back to {{ course.code }}
+  </a>
+  <a href="{% url 'student_hub' %}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-collection me-1"></i>My Courses
+  </a>
+</div>
 <div class="sc-section-header d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
   <div>
     <div class="d-flex align-items-center gap-2 mb-1">
@@ -46,29 +54,36 @@
 <div id="stu-access-banner" class="alert alert-secondary d-none mb-3" role="status"></div>
 
 <ul class="nav nav-pills sc-nav-pills mb-4" id="stu-nav-tabs" role="tablist">
-  <li class="nav-item"><button id="btn-tab-checkin" class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-checkin"><i class="bi bi-qr-code me-1"></i>Check-In</button></li>
-  <li class="nav-item sc-gated-tab d-none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-qa"><i class="bi bi-chat-left-text me-1"></i>Q&amp;A</button></li>
-  <li class="nav-item sc-gated-tab d-none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-poll"><i class="bi bi-bar-chart me-1"></i>Active Poll</button></li>
-  <li class="nav-item sc-gated-tab d-none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-summary"><i class="bi bi-journal-text me-1"></i>Published Summary</button></li>
-  <li class="nav-item sc-gated-tab d-none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-hw"><i class="bi bi-code-slash me-1"></i>Homework</button></li>
+  <li class="nav-item" id="nav-item-checkin"><button id="btn-tab-checkin" class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-checkin"><i class="bi bi-qr-code me-1"></i>Check-In</button></li>
+  <li class="nav-item sc-gated-tab d-none" id="nav-item-qa"><button id="btn-tab-qa" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-qa"><i class="bi bi-chat-left-text me-1"></i>Q&amp;A</button></li>
+  <li class="nav-item sc-gated-tab d-none" id="nav-item-poll"><button id="btn-tab-poll" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-poll"><i class="bi bi-bar-chart me-1"></i>Polls</button></li>
+  <li class="nav-item sc-gated-tab d-none" id="nav-item-summary"><button id="btn-tab-summary" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-summary"><i class="bi bi-journal-text me-1"></i>Lesson Summary</button></li>
 </ul>
 
 <div class="tab-content">
   <div class="tab-pane fade show active" id="tab-checkin">
     <div class="card p-4">
       <h2 class="h5 fw-bold mb-1">Attendance Check-In</h2>
-      <p class="small text-muted mb-3">Enter the rotating 4-digit PIN displayed on the projector screen, or scan the QR code.</p>
-      <form id="checkin-form" class="row g-2">
-        <div class="col-md-8">
-          <input type="text" id="checkin-token" class="form-control form-control-lg font-mono" value="{{ prefill_token }}" placeholder="Enter 4-digit PIN" required>
+      <div id="checkin-done-view" class="d-none mt-2">
+        <div id="checkin-done-alert" class="alert alert-success mb-0 d-flex align-items-center gap-2" role="status">
+          <i class="bi bi-check-circle-fill fs-5"></i>
+          <span id="checkin-done-text">You are already checked in for this lesson.</span>
         </div>
-        <div class="col-md-4 d-grid">
-          <button type="submit" class="btn btn-success btn-lg">
-            <i class="bi bi-check-circle me-1"></i>Mark My Attendance
-          </button>
-        </div>
-      </form>
-      <div id="checkin-msg" class="mt-3"></div>
+      </div>
+      <div id="checkin-form-wrap">
+        <p class="small text-muted mb-3">Enter the rotating 4-digit PIN displayed on the projector screen, or scan the QR code.</p>
+        <form id="checkin-form" class="row g-2">
+          <div class="col-md-8">
+            <input type="text" id="checkin-token" class="form-control form-control-lg font-mono" value="{{ prefill_token }}" placeholder="Enter 4-digit PIN" required>
+          </div>
+          <div class="col-md-4 d-grid">
+            <button type="submit" class="btn btn-success btn-lg">
+              <i class="bi bi-check-circle me-1"></i>Mark My Attendance
+            </button>
+          </div>
+        </form>
+        <div id="checkin-msg" class="mt-3"></div>
+      </div>
     </div>
   </div>
 
@@ -114,15 +129,6 @@
   <div class="tab-pane fade" id="tab-summary">
     <div class="card p-4" id="stu-summary-box">
       <p class="text-muted mb-0">No published summary yet for this lecture.</p>
-    </div>
-  </div>
-
-  <div class="tab-pane fade" id="tab-hw">
-    <div class="card p-4">
-      <h2 class="h5 fw-bold mb-3">Course Homework Portal</h2>
-      <div id="stu-hw-list" class="list-group">
-        <div class="text-muted text-center py-3">No homework assignments yet.</div>
-      </div>
     </div>
   </div>
 </div>
@@ -254,6 +260,9 @@ async function submitCheckIn() {
   } else {
     msg.className = "mt-3 alert alert-danger";
     msg.textContent = data.detail || "Check-in failed.";
+    if (res.status === 409) {
+      await refreshStudent();
+    }
   }
 }
 
@@ -355,6 +364,9 @@ document.getElementById("qa-form").addEventListener("submit", async (e) => {
   }
 });
 
+const initialTabParam = (new URLSearchParams(window.location.search).get("tab") || "").trim().toLowerCase();
+let appliedInitialTab = false;
+
 async function refreshStudent() {
   const sid = encodeURIComponent(activeStudentId);
   const res = await fetch(`/api/v1/sessions/${CODE}/live-state/?portal=student&student_id=${sid}`);
@@ -366,16 +378,81 @@ async function refreshStudent() {
   badge.className = data.qa_mode === "LIVE" ? "badge-live fs-6" : "badge-offline fs-6";
 
   const access = data.student_access || { allowed: false, status: "UNIDENTIFIED", message: "" };
+  const isLive = data.qa_mode === "LIVE";
   const banner = document.getElementById("stu-access-banner");
-  const gatedTabs = document.querySelectorAll(".sc-gated-tab");
+  const navCheckin = document.getElementById("nav-item-checkin");
+  const navQa = document.getElementById("nav-item-qa");
+  const navPoll = document.getElementById("nav-item-poll");
+  const navSummary = document.getElementById("nav-item-summary");
+  const checkinPane = document.getElementById("tab-checkin");
+  const pollPane = document.getElementById("tab-poll");
+  const checkinDoneView = document.getElementById("checkin-done-view");
+  const checkinDoneAlert = document.getElementById("checkin-done-alert");
+  const checkinDoneText = document.getElementById("checkin-done-text");
+  const checkinFormWrap = document.getElementById("checkin-form-wrap");
+  const checkinInfo = data.student_checkin || { checked_in: false, status: null, approval_status: null };
+  if (checkinDoneView && checkinFormWrap) {
+    if (checkinInfo.checked_in) {
+      checkinFormWrap.classList.add("d-none");
+      checkinDoneView.classList.remove("d-none");
+      if (checkinInfo.approval_status === "PENDING") {
+        if (checkinDoneAlert) checkinDoneAlert.className = "alert alert-info mb-0 d-flex align-items-center gap-2";
+        if (checkinDoneText) checkinDoneText.textContent = `You are already checked in for this lesson (Status: ${checkinInfo.status} — awaiting lecturer approval).`;
+      } else {
+        if (checkinDoneAlert) checkinDoneAlert.className = "alert alert-success mb-0 d-flex align-items-center gap-2";
+        if (checkinDoneText) checkinDoneText.textContent = `You are already checked in for this lesson (Status: ${checkinInfo.status}).`;
+      }
+    } else {
+      checkinDoneView.classList.add("d-none");
+      checkinFormWrap.classList.remove("d-none");
+    }
+  }
+  if (navCheckin) navCheckin.classList.toggle("d-none", !isLive);
+
   if (access.allowed) {
-    gatedTabs.forEach((el) => el.classList.remove("d-none"));
+    if (navQa) navQa.classList.remove("d-none");
+    if (navSummary) navSummary.classList.remove("d-none");
+    if (navPoll) navPoll.classList.toggle("d-none", !isLive);
     banner.classList.add("d-none");
+    if (!appliedInitialTab && initialTabParam) {
+      appliedInitialTab = true;
+      const targetTabMap = isLive
+        ? { summary: "#tab-summary", qa: "#tab-qa", poll: "#tab-poll", checkin: "#tab-checkin" }
+        : { summary: "#tab-summary", qa: "#tab-qa" };
+      const targetSelector = targetTabMap[initialTabParam];
+      if (targetSelector) {
+        const tabBtn = document.querySelector(`[data-bs-target="${targetSelector}"]`);
+        if (tabBtn && window.bootstrap && bootstrap.Tab) {
+          bootstrap.Tab.getOrCreateInstance(tabBtn).show();
+        }
+      }
+    }
+    if (!isLive) {
+      if (checkinPane) checkinPane.classList.remove("show", "active");
+      if (pollPane) pollPane.classList.remove("show", "active");
+      const qaBtn = document.getElementById("btn-tab-qa");
+      const summaryBtn = document.getElementById("btn-tab-summary");
+      const qaActive = qaBtn && qaBtn.classList.contains("active");
+      const sumActive = summaryBtn && summaryBtn.classList.contains("active");
+      if (!qaActive && !sumActive) {
+        const fallbackBtn = initialTabParam === "summary" ? summaryBtn : qaBtn;
+        if (fallbackBtn && window.bootstrap && bootstrap.Tab) {
+          bootstrap.Tab.getOrCreateInstance(fallbackBtn).show();
+        }
+      }
+    }
   } else {
-    gatedTabs.forEach((el) => el.classList.add("d-none"));
-    const checkinBtn = document.getElementById("btn-tab-checkin");
-    if (checkinBtn && !checkinBtn.classList.contains("active") && window.bootstrap && bootstrap.Tab) {
-      bootstrap.Tab.getOrCreateInstance(checkinBtn).show();
+    document.querySelectorAll(".sc-gated-tab").forEach((el) => el.classList.add("d-none"));
+    if (isLive) {
+      const checkinBtn = document.getElementById("btn-tab-checkin");
+      if (checkinBtn && !checkinBtn.classList.contains("active") && window.bootstrap && bootstrap.Tab) {
+        bootstrap.Tab.getOrCreateInstance(checkinBtn).show();
+      }
+    } else {
+      ["tab-checkin", "tab-qa", "tab-poll", "tab-summary"].forEach((pid) => {
+        const pane = document.getElementById(pid);
+        if (pane) pane.classList.remove("show", "active");
+      });
     }
     let alertClass = "alert-secondary";
     if (access.status === "REJECTED") alertClass = "alert-danger";
@@ -529,63 +606,6 @@ async function refreshStudent() {
     emptySum.className = "text-muted mb-0";
     emptySum.textContent = "No published summary yet for this lecture.";
     sumBox.replaceChildren(emptySum);
-  }
-
-  // Assignments list
-  const hwList = document.getElementById("stu-hw-list");
-  if (hwList) {
-    const assignments = data.assignments || [];
-    if (assignments.length === 0) {
-      const emptyHw = document.createElement("div");
-      emptyHw.className = "text-muted text-center py-3";
-      emptyHw.textContent = "No homework assignments yet.";
-      hwList.replaceChildren(emptyHw);
-    } else {
-      const hwFrag = document.createDocumentFragment();
-      assignments.forEach((hw) => {
-        const item = document.createElement("div");
-        item.className = "list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 py-3";
-
-        const left = document.createElement("div");
-        const titleEl = document.createElement("div");
-        titleEl.dir = "auto";
-        titleEl.className = "fw-bold";
-        titleEl.textContent = hw.title;
-        left.appendChild(titleEl);
-
-        if (hw.has_attachment) {
-          const att = document.createElement("div");
-          att.className = "small text-muted mt-1";
-          const icon = document.createElement("i");
-          icon.className = "bi bi-paperclip me-1";
-          att.append(icon, `${hw.attachment_name} (${hw.attachment_size_display})`);
-          left.appendChild(att);
-        }
-
-        const actions = document.createElement("div");
-        actions.className = "d-flex gap-2";
-        if (hw.has_attachment) {
-          const briefLink = document.createElement("a");
-          briefLink.href = `/homework/${hw.id}/attachment/?portal=student&download=1`;
-          briefLink.className = "btn btn-sm btn-outline-secondary";
-          const dlIcon = document.createElement("i");
-          dlIcon.className = "bi bi-download me-1";
-          briefLink.append(dlIcon, "Brief");
-          actions.appendChild(briefLink);
-        }
-        const openLink = document.createElement("a");
-        openLink.href = `/homework/${hw.id}/student/`;
-        openLink.className = "btn btn-sm btn-outline-primary";
-        const arrIcon = document.createElement("i");
-        arrIcon.className = "bi bi-arrow-right ms-1";
-        openLink.append("Submit / View Score ", arrIcon);
-        actions.appendChild(openLink);
-
-        item.append(left, actions);
-        hwFrag.appendChild(item);
-      });
-      hwList.replaceChildren(hwFrag);
-    }
   }
 }
 

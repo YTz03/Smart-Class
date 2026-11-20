@@ -4,6 +4,7 @@ import pathlib
 import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -2163,3 +2164,313 @@ def test_israeli_id_and_full_name_validation_everywhere():
         data=json.dumps({"student_id": "318920105", "student_name": "Dana", "code_content": "x = 1"}),
         content_type="application/json",
     ).status_code == 422
+
+
+@pytest.mark.django_db
+def test_tc_student_hub_two_level_courses_lessons_and_homework():
+    prof = _create_lecturer("prof_hub")
+    course1, session1 = _create_course_and_session(prof, "HUB1")
+    course2 = Course.objects.create(lecturer=prof, code="HUB2", title="Locked Course", semester="2026-A")
+    LectureSession.objects.create(course=course2, session_code="LOCK99", title="Other Lecture")
+
+    # Closed lesson with published summary & offline Q&A in course1
+    session1.summary_status = LectureSession.SummaryStatus.PUBLISHED
+    session1.video_summary_published = {
+        "executive_summary": "Published summary content.",
+        "key_concepts": ["Indexes — Fast lookups"],
+        "topic_timeline": ["00:00 — Intro: Overview"],
+        "action_items": ["Complete Lab 1"],
+    }
+    session1.close_session()
+    live_sess = LectureSession.objects.create(
+        course=course1,
+        session_code="LIVE88",
+        title="Live Lecture Now",
+        status=LectureSession.Status.ACTIVE,
+    )
+    hw = HomeworkAssignment.objects.create(course=course1, title="Lab 1: SQL", prompt="Write queries")
+
+    stu = Client()
+    # Invalid ID rejected
+    bad_hub = stu.post("/student/", {"student_id": "2"})
+    assert bad_hub.status_code == 200
+    assert "Invalid Israeli ID" in bad_hub.content.decode("utf-8")
+
+    # Roster student (Dana Levi, 318920105) enters Israeli ID on /student/
+    res_id = stu.post("/student/", {"student_id": "318920105"}, follow=True)
+    assert res_id.status_code == 200
+    hub_html = res_id.content.decode("utf-8")
+    assert "Dana Levi" in hub_html
+    assert "HUB1" in hub_html
+    assert "HUB2" not in hub_html
+    assert f"/s/{live_sess.session_code}/?tab=checkin" not in hub_html
+
+    # Level 2 course workspace shows lessons (Check-In for live lesson, Summary + Q&A for offline) & homework
+    res_course1 = stu.get(f"/student/courses/{course1.id}/")
+    assert res_course1.status_code == 200
+    c1_html = res_course1.content.decode("utf-8")
+    assert session1.title in c1_html
+    assert f"/s/{live_sess.session_code}/?tab=checkin" in c1_html
+    assert f"/s/{session1.session_code}/?tab=checkin" not in c1_html
+    assert f"/s/{session1.session_code}/?tab=summary" in c1_html
+    assert f"/s/{session1.session_code}/?tab=qa" in c1_html
+    assert "Lab 1: SQL" in c1_html
+    assert f"/homework/{hw.id}/student/" in c1_html
+
+    # Unenrolled course remains locked on Level 2
+    res_course2 = stu.get(f"/student/courses/{course2.id}/")
+    assert res_course2.status_code == 200
+    assert "Verify Course Access" in res_course2.content.decode("utf-8")
+    assert "Other Lecture" not in res_course2.content.decode("utf-8")
+
+    # Student opens lesson from Level 2 and posts offline Q&A using resolved identity cookie
+    portal_html = stu.get(f"/s/{session1.session_code}/?tab=qa").content.decode("utf-8")
+    assert 'COOKIE_SID = "318920105"' in portal_html
+    assert 'COOKIE_NAME = "Dana Levi"' in portal_html
+    assert f"/student/courses/{course1.id}/" in portal_html
+    assert "Polls" in portal_html
+    assert "Lesson Summary" in portal_html
+    assert "Course Homework Portal" not in portal_html
+    assert 'id="tab-hw"' not in portal_html
+    assert 'if (navCheckin) navCheckin.classList.toggle("d-none", !isLive);' in portal_html
+    assert 'if (navPoll) navPoll.classList.toggle("d-none", !isLive);' in portal_html
+    assert 'id="checkin-done-view"' in portal_html
+    assert 'id="checkin-form-wrap"' in portal_html
+
+    # Student Check-In state hides PIN form once student is already checked in (PRESENT/LATE)
+    before_chk = stu.get(
+        f"/api/v1/sessions/{live_sess.session_code}/live-state/?portal=student&student_id=318920105"
+    ).json()
+    assert before_chk["student_checkin"]["checked_in"] is False
+
+    AttendanceRegistrationService.set_manual_status(
+        live_sess, "318920105", "Dana Levi", "PRESENT"
+    )
+    after_chk = stu.get(
+        f"/api/v1/sessions/{live_sess.session_code}/live-state/?portal=student&student_id=318920105"
+    ).json()
+    assert after_chk["student_checkin"]["checked_in"] is True
+    assert after_chk["student_checkin"]["status"] == "PRESENT"
+
+    offline_q = stu.post(
+        f"/api/v1/sessions/{session1.session_code}/comments/",
+        data=json.dumps({"student_id": "318920105", "student_name": "Dana Levi", "category": "QUESTION", "body": "Question after class"}),
+        content_type="application/json",
+    )
+    assert offline_q.status_code == 201
+    assert offline_q.json()["session_mode"] == "OFFLINE"
+
+    # Before submitting homework: shows no-submission message and hidden delete button
+    hw_before_sub = stu.get(f"/homework/{hw.id}/student/").content.decode("utf-8")
+    assert "You have not submitted this assignment yet. Your score and feedback will be shown here once you submit and your lecturer runs batch review." in hw_before_sub
+    assert "Enter your Student ID &amp; Full Name and click" not in hw_before_sub
+    assert 'id="delete-hw-sub-btn" class="btn btn-outline-danger w-100 mt-2 d-none"' in hw_before_sub
+
+    # Submitting homework marks it Submitted in green and shows waiting message + delete button on /homework/<id>/student/
+    sub_res = stu.post(
+        f"/api/v1/homework/{hw.id}/submit/",
+        data=json.dumps({"student_id": "318920105", "student_name": "Dana Levi", "code_content": "SELECT 1;"}),
+        content_type="application/json",
+    )
+    assert sub_res.status_code == 201
+    c1_after_sub = stu.get(f"/student/courses/{course1.id}/").content.decode("utf-8")
+    assert '<span class="sc-pill sc-pill-success">Submitted</span>' in c1_after_sub
+
+    hw_after_sub = stu.get(f"/homework/{hw.id}/student/").content.decode("utf-8")
+    assert "Submission received. Your grade and feedback will appear once your lecturer grades the assignment." in hw_after_sub
+    assert "Enter your Student ID &amp; Full Name and click" not in hw_after_sub
+    assert "fetchMyReview(true)" in hw_after_sub
+    assert 'id="hw-sid" value="318920105"' in hw_after_sub
+    assert 'id="hw-name" value="Dana Levi"' in hw_after_sub
+    assert "readonly" in hw_after_sub
+    assert 'document.getElementById("hw-github").value = "";' in hw_after_sub
+    assert 'document.getElementById("hw-code").value = "";' in hw_after_sub
+    assert 'id="delete-hw-sub-btn" class="btn btn-outline-danger w-100 mt-2 "' in hw_after_sub
+
+    # Deleting student submission removes it and resets status to Not Submitted
+    del_sub = stu.post(
+        f"/api/v1/homework/{hw.id}/delete-submission/",
+        data=json.dumps({"student_id": "318920105"}),
+        content_type="application/json",
+    )
+    assert del_sub.status_code == 200
+    assert del_sub.json()["deleted"] is True
+    assert HomeworkSubmission.objects.filter(assignment=hw, student_id="318920105").count() == 0
+    c1_after_del = stu.get(f"/student/courses/{course1.id}/").content.decode("utf-8")
+    assert "Not Submitted" in c1_after_del
+    assert '<span class="sc-pill sc-pill-success">Submitted</span>' not in c1_after_del
+
+    # Change ID clears identity and removes course list
+    res_clear = stu.post("/student/", {"action": "clear"}, follow=True)
+    assert res_clear.status_code == 200
+    assert "HUB1" not in res_clear.content.decode("utf-8")
+
+
+@pytest.mark.django_db
+def test_tc_hw_deadline_edit_and_delete():
+    prof = _create_lecturer("prof_hw_crud")
+    other_prof = _create_lecturer("prof_hw_other")
+    course, _ = _create_course_and_session(prof, "HWCRUD")
+
+    prof_client = Client()
+    prof_client.force_login(prof)
+
+    # 1. Create assignment with paired future due_date + default 23:59 due_time
+    r_due = prof_client.post(
+        f"/lecturer/courses/{course.id}/homework/create/",
+        {
+            "title": "Lab With Deadline",
+            "prompt": "Solve exercises 1-3",
+            "due_date": "2027-11-30",
+        },
+    )
+    assert r_due.status_code == 302
+    hw1 = HomeworkAssignment.objects.get(course=course, title="Lab With Deadline")
+    assert hw1.due_at is not None
+
+    # Past deadline is rejected on creation
+    r_past = prof_client.post(
+        f"/lecturer/courses/{course.id}/homework/create/",
+        {
+            "title": "Lab Past Deadline",
+            "prompt": "Should fail",
+            "due_date": "2020-01-01",
+            "due_time": "23:59",
+        },
+        follow=True,
+    )
+    assert r_past.status_code == 200
+    assert "Deadline must be in the future." in r_past.content.decode("utf-8")
+    assert not HomeworkAssignment.objects.filter(course=course, title="Lab Past Deadline").exists()
+
+    # 2. Create assignment with no_deadline checkbox checked -> due_at stored as None
+    r_none = prof_client.post(
+        f"/lecturer/courses/{course.id}/homework/create/",
+        {
+            "title": "Lab No Deadline",
+            "prompt": "Open practice",
+            "no_deadline": "1",
+            "due_date": "2027-11-30",
+            "due_time": "23:59",
+        },
+    )
+    assert r_none.status_code == 302
+    hw2 = HomeworkAssignment.objects.get(course=course, title="Lab No Deadline")
+    assert hw2.due_at is None
+
+    # Verify course detail, lecturer homework detail, & student views show deadlines and Edit/Delete controls
+    cd_html = prof_client.get(f"/lecturer/courses/{course.id}/").content.decode("utf-8")
+    assert "Due: 30/11/2027 23:59" in cd_html
+    assert "No Deadline" in cd_html
+    assert 'name="due_date"' in cd_html
+    assert 'name="due_time"' in cd_html
+    assert f'id="edit-hw-{hw1.id}"' in cd_html
+    assert f"/lecturer/homework/{hw1.id}/delete/" in cd_html
+
+    detail_html = prof_client.get(f"/lecturer/homework/{hw1.id}/").content.decode("utf-8")
+    assert "Due: 30/11/2027 23:59" in detail_html
+    assert 'id="edit-hw-detail"' in detail_html
+    assert 'name="next" value="detail"' in detail_html
+    assert f"/lecturer/homework/{hw1.id}/delete/" in detail_html
+
+    stu = Client()
+    stu.post("/student/", {"student_id": "318920105"})
+    sc_html = stu.get(f"/student/courses/{course.id}/").content.decode("utf-8")
+    assert "Due: 30/11/2027 23:59" in sc_html
+    assert "No Deadline" in sc_html
+
+    # 3. Edit assignment title, prompt, and clear then update deadline (course detail + detail redirect)
+    r_edit = prof_client.post(
+        f"/lecturer/homework/{hw1.id}/edit/",
+        {
+            "title": "Lab Edited",
+            "prompt": "Updated rubric",
+            "no_deadline": "1",
+        },
+    )
+    assert r_edit.status_code == 302
+    assert r_edit["Location"].endswith(f"/lecturer/courses/{course.id}/")
+    hw1.refresh_from_db()
+    assert hw1.title == "Lab Edited"
+    assert hw1.prompt == "Updated rubric"
+    assert hw1.due_at is None
+
+    r_edit_detail = prof_client.post(
+        f"/lecturer/homework/{hw1.id}/edit/",
+        {
+            "next": "detail",
+            "title": "Lab Edited Again",
+            "prompt": "Updated rubric 2",
+            "due_date": "2027-12-05",
+            "due_time": "18:30",
+        },
+    )
+    assert r_edit_detail.status_code == 302
+    assert r_edit_detail["Location"].endswith(f"/lecturer/homework/{hw1.id}/")
+    hw1.refresh_from_db()
+    assert hw1.due_at is not None
+
+    # Past deadline rejected on detail edit and redirects back to detail page
+    r_edit_past = prof_client.post(
+        f"/lecturer/homework/{hw1.id}/edit/",
+        {
+            "next": "detail",
+            "title": "Lab Edited Past",
+            "prompt": "Updated rubric 3",
+            "due_date": "2020-01-01",
+            "due_time": "10:00",
+        },
+    )
+    assert r_edit_past.status_code == 302
+    assert r_edit_past["Location"].endswith(f"/lecturer/homework/{hw1.id}/")
+    hw1.refresh_from_db()
+    assert hw1.title == "Lab Edited Again"
+
+    # Other lecturer cannot edit or delete
+    other_client = Client()
+    other_client.force_login(other_prof)
+    assert other_client.post(f"/lecturer/homework/{hw1.id}/edit/", {"title": "Hack", "prompt": "X"}).status_code == 404
+    assert other_client.post(f"/lecturer/homework/{hw1.id}/delete/").status_code == 404
+
+    # 4. Past-due deadline blocks submission & deletion and shows missed-deadline message
+    hw1.due_at = timezone.now() - timedelta(hours=2)
+    hw1.save(update_fields=["due_at"])
+    assert hw1.is_past_due is True
+
+    stu_hw_past = stu.get(f"/homework/{hw1.id}/student/").content.decode("utf-8")
+    assert "Deadline passed without submission." in stu_hw_past
+    assert "Submit Homework" not in stu_hw_past
+
+    stu_course_past = stu.get(f"/student/courses/{course.id}/").content.decode("utf-8")
+    assert "Deadline Passed Without Submission" in stu_course_past
+
+    r_sub_past = stu.post(
+        f"/api/v1/homework/{hw1.id}/submit/",
+        data=json.dumps({"student_id": "318920105", "student_name": "Dana Levi", "code_content": "x = 1"}),
+        content_type="application/json",
+    )
+    assert r_sub_past.status_code == 422
+    assert r_sub_past.json()["detail"] == "The submission deadline for this assignment has passed."
+    assert HomeworkSubmission.objects.filter(assignment=hw1, student_id="318920105").count() == 0
+
+    # Existing submission is preserved and cannot be deleted once deadline passes
+    HomeworkSubmission.objects.create(
+        assignment=hw1,
+        student_id="318920105",
+        student_name="Dana Levi",
+        submission_type=HomeworkSubmission.SubmissionType.FILE_OR_TEXT,
+        code_content="submitted before cutoff",
+    )
+    r_del_past = stu.post(
+        f"/api/v1/homework/{hw1.id}/delete-submission/",
+        data=json.dumps({"student_id": "318920105"}),
+        content_type="application/json",
+    )
+    assert r_del_past.status_code == 422
+    assert r_del_past.json()["detail"] == "The submission deadline for this assignment has passed."
+    assert HomeworkSubmission.objects.filter(assignment=hw1, student_id="318920105").count() == 1
+
+    # 5. Delete assignment removes it cleanly
+    r_del = prof_client.post(f"/lecturer/homework/{hw2.id}/delete/")
+    assert r_del.status_code == 302
+    assert not HomeworkAssignment.objects.filter(pk=hw2.id).exists()

@@ -87,11 +87,16 @@
       </div>
       {% endif %}
 
-      <div class="mt-auto p-3 rounded-3 bg-light border small text-muted d-flex align-items-start gap-2">
-        <i class="bi bi-qr-code-scan text-primary fs-5 mt-1"></i>
-        <div>
-          <div class="fw-semibold text-dark">Access by code or QR only</div>
-          <div>Ask your lecturer for the live session code shown on the projector screen, or scan the QR code to open your lecture directly.</div>
+      <div class="mt-auto d-grid gap-2">
+        <a href="{% url 'student_hub' %}" class="btn btn-outline-primary">
+          <i class="bi bi-collection me-1"></i>My Courses, Summaries &amp; Homework Hub
+        </a>
+        <div class="p-3 rounded-3 bg-light border small text-muted d-flex align-items-start gap-2">
+          <i class="bi bi-qr-code-scan text-primary fs-5 mt-1"></i>
+          <div>
+            <div class="fw-semibold text-dark">Access by Student ID, code, or QR</div>
+            <div>Use the Hub with your Israeli ID to view past lesson summaries, offline Q&amp;A, and homework—or enter a live code to check in now.</div>
+          </div>
         </div>
       </div>
     </div>

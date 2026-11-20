@@ -71,7 +71,23 @@ urlpatterns = [
         views.update_homework_attachment_view,
         name="update_homework_attachment",
     ),
+    path(
+        "lecturer/homework/<int:hw_id>/edit/",
+        views.edit_homework_view,
+        name="edit_homework",
+    ),
+    path(
+        "lecturer/homework/<int:hw_id>/delete/",
+        views.delete_homework_view,
+        name="delete_homework",
+    ),
     # Student Mobile Portal
+    path("student/", views.student_hub_view, name="student_hub"),
+    path(
+        "student/courses/<int:course_id>/",
+        views.student_course_detail_view,
+        name="student_course_detail",
+    ),
     path("attend/<str:code>/", views.student_portal_view, name="attend_session"),
     path("s/<str:code>/", views.student_portal_view, name="student_portal"),
     path(
@@ -219,5 +235,10 @@ urlpatterns = [
         "api/v1/homework/<int:hw_id>/my-review/",
         views.api_my_homework_review,
         name="api_my_homework_review",
+    ),
+    path(
+        "api/v1/homework/<int:hw_id>/delete-submission/",
+        views.api_delete_homework_submission,
+        name="api_delete_homework_submission",
     ),
 ]

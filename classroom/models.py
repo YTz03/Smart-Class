@@ -396,6 +396,10 @@ class HomeworkAssignment(models.Model):
         ordering = ["-created_at"]
 
     @property
+    def is_past_due(self) -> bool:
+        return bool(self.due_at and timezone.now() > self.due_at)
+
+    @property
     def has_attachment(self) -> bool:
         return bool(self.attachment_name and self.attachment_data)
 

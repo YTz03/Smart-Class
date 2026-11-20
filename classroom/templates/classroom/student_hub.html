@@ -1,0 +1,145 @@
+{% extends "classroom/base.html" %}
+{% block title %}Student Hub — My Courses & Homework{% endblock %}
+{% block content %}
+<div class="sc-section-header d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div>
+    <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Student Workspace</div>
+    <h1 class="h3 fw-bold mb-0">My Courses, Summaries &amp; Homework</h1>
+  </div>
+  <a href="{% url 'home' %}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-house me-1"></i>Home
+  </a>
+</div>
+
+<div class="row g-4 mb-4">
+  <!-- Student Identification / Saved Identity -->
+  <div class="col-lg-7">
+    <div class="card p-4 h-100">
+      {% if student_id %}
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <div class="d-flex align-items-center flex-wrap gap-2">
+            <span class="sc-pill sc-pill-success"><i class="bi bi-person-check me-1"></i>Identified Student</span>
+            {% if student_name %}
+              <span class="fw-bold" dir="auto">{{ student_name }}</span>
+            {% endif %}
+            <span class="sc-pill sc-pill-indigo font-mono">ID {{ student_id }}</span>
+          </div>
+          <form method="post" class="d-inline">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="clear">
+            <button type="submit" id="hub-change-id-btn" class="btn btn-sm btn-outline-secondary">
+              <i class="bi bi-pencil-square me-1"></i>Change ID
+            </button>
+          </form>
+        </div>
+        <p class="small text-muted mt-2 mb-0">
+          Showing courses where your Student ID is on the roster or approved by your lecturer. Select a course to view lecture summaries, post offline Q&amp;A, or submit homework.
+        </p>
+      {% else %}
+        <h2 class="h5 fw-bold mb-1"><i class="bi bi-person-vcard text-primary me-2"></i>Find My Courses</h2>
+        <p class="small text-muted mb-3">
+          Enter your 9-digit Israeli ID to view all enrolled courses, published lecture summaries, offline Q&amp;A, and homework without needing lesson codes.
+        </p>
+        {% if id_error %}
+          <div class="alert alert-danger py-2 px-3 small mb-3" role="alert">
+            <i class="bi bi-exclamation-circle me-1"></i>{{ id_error }}
+          </div>
+        {% endif %}
+        <form method="post" id="hub-id-form" class="row g-2 align-items-end">
+          {% csrf_token %}
+          <div class="col-sm-8">
+            <label for="hub-student-id" class="form-label small fw-semibold mb-1">Israeli ID Number</label>
+            <input type="text" name="student_id" id="hub-student-id" value="{{ entered_student_id }}" class="form-control font-mono" inputmode="numeric" maxlength="9" placeholder="9-digit ID (e.g. 318920105)" required>
+          </div>
+          <div class="col-sm-4 d-grid">
+            <button type="submit" class="btn btn-primary">
+              <i class="bi bi-search me-1"></i>Open My Courses
+            </button>
+          </div>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Join Live Class by Session Code -->
+  <div class="col-lg-5">
+    <div class="card p-4 h-100">
+      <h2 class="h6 fw-bold text-uppercase text-muted mb-2" style="letter-spacing: 0.04em;">
+        <i class="bi bi-qr-code-scan text-primary me-1"></i>Joining a Live Class Now?
+      </h2>
+      <p class="small text-muted mb-3">If you are in class for the first time or need to check in via QR/PIN, enter the session code.</p>
+      {% if join_error %}
+        <div class="alert alert-danger py-2 px-3 small mb-2" role="alert">
+          <i class="bi bi-exclamation-circle me-1"></i>{{ join_error }}
+        </div>
+      {% endif %}
+      <form method="post" class="row g-2 mt-auto">
+        {% csrf_token %}
+        <div class="col-8">
+          <input type="text" name="session_code" value="{{ entered_code }}" class="form-control font-mono text-uppercase" placeholder="Session code" autocomplete="off" required>
+        </div>
+        <div class="col-4 d-grid">
+          <button type="submit" class="btn btn-outline-primary">Join</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+{% if student_id %}
+  {% if course_cards %}
+    <div class="row g-4">
+      {% for item in course_cards %}
+      <div class="col-md-6 col-lg-4">
+        <div class="card sc-card-hover p-4 h-100 d-flex flex-column">
+          <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+            <div>
+              <div class="d-flex align-items-center gap-2 mb-1">
+                <span class="sc-pill sc-pill-indigo font-mono">{{ item.course.code }}</span>
+                <span class="sc-pill sc-pill-neutral">{{ item.course.semester }}</span>
+              </div>
+              <h2 class="h5 fw-bold mb-0" dir="auto">{{ item.course.title }}</h2>
+              <div class="small text-muted mt-1">Lecturer: {{ item.course.lecturer.get_full_name|default:item.course.lecturer.username }}</div>
+            </div>
+            {% if item.live_count > 0 %}
+              <span class="badge-live small">{{ item.live_count }} LIVE</span>
+            {% endif %}
+          </div>
+
+          <div class="row g-2 my-3 text-center small">
+            <div class="col-4">
+              <div class="sc-kpi">
+                <div class="sc-kpi-label">Lessons</div>
+                <div class="sc-kpi-value h5 mb-0">{{ item.lessons_count }}</div>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="sc-kpi">
+                <div class="sc-kpi-label">Summaries</div>
+                <div class="sc-kpi-value h5 mb-0 text-primary">{{ item.summaries_count }}</div>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="sc-kpi">
+                <div class="sc-kpi-label">Homework</div>
+                <div class="sc-kpi-value h5 mb-0 text-success">{{ item.homework_count }}</div>
+              </div>
+            </div>
+          </div>
+
+          <a href="{% url 'student_course_detail' item.course.id %}" class="btn btn-primary mt-auto w-100">
+            Open Course (Lessons &amp; HW) <i class="bi bi-arrow-right ms-1"></i>
+          </a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="card p-5 text-center text-muted">
+      <div class="mb-2"><i class="bi bi-journal-x fs-1 text-secondary"></i></div>
+      <h2 class="h5 fw-bold text-dark">No Enrolled Courses Found for ID {{ student_id }}</h2>
+      <p class="small mb-0">Check your Student ID or join your lecturer's live session using a QR code or session code to request approval.</p>
+    </div>
+  {% endif %}
+{% endif %}
+{% endblock %}

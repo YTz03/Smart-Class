@@ -1,0 +1,207 @@
+{% extends "classroom/base.html" %}
+{% block title %}{{ course.code }} — Student Course Workspace{% endblock %}
+{% block content %}
+<div class="mb-3 d-flex flex-wrap gap-2">
+  <a href="{% url 'student_hub' %}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>Back to My Courses
+  </a>
+</div>
+
+{% if not has_access %}
+<div class="sc-section-header mb-4">
+  <div class="d-flex align-items-center gap-2 mb-1">
+    <span class="sc-pill sc-pill-indigo font-mono">{{ course.code }}</span>
+    <span class="sc-pill sc-pill-neutral">{{ course.semester }}</span>
+  </div>
+  <h1 class="h3 fw-bold mb-1" dir="auto">{{ course.code }} — {{ course.title }}</h1>
+  <p class="text-muted small mb-0">Verify your Student ID to view this course's lessons, published summaries, offline Q&amp;A, and homework.</p>
+</div>
+
+<div class="card p-4" style="max-width: 520px;">
+  <h2 class="h5 fw-bold mb-2"><i class="bi bi-shield-lock text-primary me-2"></i>Verify Course Access</h2>
+  {% if gate_error %}
+    <div class="alert {% if access_status == 'REJECTED' %}alert-danger{% elif access_status == 'PENDING' %}alert-info{% else %}alert-warning{% endif %} mb-3" role="status">
+      {{ gate_error }}
+    </div>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <div class="mb-3">
+      <label class="form-label small fw-semibold" for="course-gate-sid">Israeli ID Number</label>
+      <input type="text" name="student_id" id="course-gate-sid" class="form-control form-control-lg font-mono" inputmode="numeric" maxlength="9" value="{{ entered_student_id }}" placeholder="9-digit ID (e.g. 318920105)" required>
+    </div>
+    <button type="submit" class="btn btn-primary w-100">
+      <i class="bi bi-unlock me-1"></i>Verify Course Access
+    </button>
+  </form>
+</div>
+{% else %}
+<div class="sc-section-header d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+  <div>
+    <div class="d-flex align-items-center gap-2 mb-1">
+      <span class="sc-pill sc-pill-indigo font-mono">{{ course.code }}</span>
+      <span class="sc-pill sc-pill-neutral">{{ course.semester }}</span>
+      {% if student_id %}
+        <span class="sc-pill sc-pill-success font-mono">
+          {% if student_name %}{{ student_name }} · {% endif %}ID {{ student_id }}
+        </span>
+      {% endif %}
+    </div>
+    <h1 class="h3 fw-bold mb-1" dir="auto">{{ course.title }}</h1>
+    <div class="small text-muted">Lecturer: {{ course.lecturer.get_full_name|default:course.lecturer.username }}</div>
+  </div>
+  <form method="post" class="d-inline">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="clear">
+    <button type="submit" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-arrow-left-right me-1"></i>Switch Student ID
+    </button>
+  </form>
+</div>
+
+<div class="row g-4">
+  <!-- Lessons List (Published Summaries & Live/Offline Q&A) -->
+  <div class="col-lg-7">
+    <div class="card p-4 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Summaries &amp; Q&amp;A</div>
+          <h2 class="h5 fw-bold mb-0">Lessons ({{ lesson_items|length }})</h2>
+        </div>
+      </div>
+
+      {% if lesson_items %}
+        <div class="vstack gap-3">
+          {% for item in lesson_items %}
+          <div class="border rounded-3 p-3 bg-light bg-opacity-50">
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+              <div>
+                <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                  {% if item.is_live %}
+                    <span class="badge-live small">LIVE</span>
+                  {% else %}
+                    <span class="badge-offline small">OFFLINE</span>
+                  {% endif %}
+                  <span class="small text-muted font-mono">{{ item.session.session_date|date:"d/m/Y" }}</span>
+                  {% if item.has_published_summary %}
+                    <span class="sc-pill sc-pill-indigo"><i class="bi bi-journal-check me-1"></i>Summary Published</span>
+                  {% else %}
+                    <span class="sc-pill sc-pill-neutral">No Summary Yet</span>
+                  {% endif %}
+                  {% if item.attendance_record %}
+                    <span class="sc-pill {% if item.attendance_record.status == 'PRESENT' %}sc-pill-success{% elif item.attendance_record.status == 'LATE' %}sc-pill-warning{% else %}sc-pill-neutral{% endif %}">
+                      {{ item.attendance_record.status }}
+                    </span>
+                  {% endif %}
+                </div>
+                <h3 class="h6 fw-bold mb-0" dir="auto">{{ item.session.title }}</h3>
+              </div>
+              <span class="small text-muted"><i class="bi bi-chat-dots me-1"></i>{{ item.qa_count }} Q&amp;A</span>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 mt-2">
+              {% if item.is_live %}
+                <a href="{% url 'student_portal' item.session.session_code %}?tab=checkin" class="btn btn-sm btn-success">
+                  <i class="bi bi-check-circle me-1"></i>Check-In
+                </a>
+                {% if item.session_access_allowed %}
+                  <a href="{% url 'student_portal' item.session.session_code %}?tab=poll" class="btn btn-sm btn-outline-success">
+                    <i class="bi bi-bar-chart me-1"></i>Polls
+                  </a>
+                  <a href="{% url 'student_portal' item.session.session_code %}?tab=qa" class="btn btn-sm btn-outline-primary">
+                    <i class="bi bi-chat-left-text me-1"></i>Q&amp;A
+                  </a>
+                  <a href="{% url 'student_portal' item.session.session_code %}?tab=summary" class="btn btn-sm {% if item.has_published_summary %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                    <i class="bi bi-journal-text me-1"></i>Lesson Summary
+                  </a>
+                {% endif %}
+              {% elif item.session_access_allowed %}
+                <a href="{% url 'student_portal' item.session.session_code %}?tab=summary" class="btn btn-sm {% if item.has_published_summary %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                  <i class="bi bi-journal-text me-1"></i>Lesson Summary
+                </a>
+                <a href="{% url 'student_portal' item.session.session_code %}?tab=qa" class="btn btn-sm btn-outline-primary">
+                  <i class="bi bi-chat-left-text me-1"></i>Q&amp;A / Ask Offline
+                </a>
+              {% else %}
+                <a href="{% url 'student_portal' item.session.session_code %}" class="btn btn-sm btn-outline-secondary">
+                  <i class="bi bi-qr-code-scan me-1"></i>Check-In Required for This Lesson
+                </a>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="text-center text-muted py-4">No lessons created for this course yet.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Homework Assignments List -->
+  <div class="col-lg-5">
+    <div class="card p-4 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+          <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Assignments &amp; AI Feedback</div>
+          <h2 class="h5 fw-bold mb-0">Homework ({{ homework_items|length }})</h2>
+        </div>
+      </div>
+
+      {% if homework_items %}
+        <div class="vstack gap-3">
+          {% for item in homework_items %}
+          <div class="border rounded-3 p-3 bg-light bg-opacity-50">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+              <h3 class="h6 fw-bold mb-0" dir="auto">{{ item.assignment.title }}</h3>
+              {% if item.show_grade %}
+                <span class="sc-pill sc-pill-success font-mono">Score: {{ item.submission.score }}/100</span>
+              {% elif item.submission %}
+                <span class="sc-pill sc-pill-success">Submitted</span>
+              {% elif item.assignment.is_past_due %}
+                <span class="sc-pill sc-pill-danger">Deadline Passed Without Submission</span>
+              {% else %}
+                <span class="sc-pill sc-pill-warning">Not Submitted</span>
+              {% endif %}
+            </div>
+
+            <div class="small mb-2">
+              {% if item.assignment.due_at %}
+                <span class="sc-pill {% if item.assignment.is_past_due %}sc-pill-danger{% else %}sc-pill-warning{% endif %} font-mono"><i class="bi bi-clock me-1"></i>Due: {{ item.assignment.due_at|date:"d/m/Y H:i" }}</span>
+              {% else %}
+                <span class="sc-pill sc-pill-neutral">No Deadline</span>
+              {% endif %}
+            </div>
+
+            {% if item.assignment.prompt %}
+              <p class="small text-muted mb-2" dir="auto">{{ item.assignment.prompt|truncatechars:140 }}</p>
+            {% endif %}
+
+            <div class="d-flex flex-wrap gap-2 mt-2">
+              <a href="{% url 'student_homework' item.assignment.id %}" class="btn btn-sm {% if item.assignment.is_past_due and not item.submission %}btn-outline-danger{% else %}btn-primary{% endif %}">
+                {% if item.show_grade %}
+                  <i class="bi bi-award me-1"></i>View AI Feedback
+                {% elif item.submission %}
+                  <i class="bi bi-pencil-square me-1"></i>{% if item.assignment.is_past_due %}View Submission{% else %}Update Submission{% endif %}
+                {% elif item.assignment.is_past_due %}
+                  <i class="bi bi-clock-history me-1"></i>Deadline Passed
+                {% else %}
+                  <i class="bi bi-upload me-1"></i>Submit Homework
+                {% endif %}
+              </a>
+              {% if item.assignment.has_attachment %}
+                <a href="{% url 'homework_attachment' item.assignment.id %}?portal=student&download=1" class="btn btn-sm btn-outline-secondary">
+                  <i class="bi bi-download me-1"></i>Brief
+                </a>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="text-center text-muted py-4">No homework assignments yet.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

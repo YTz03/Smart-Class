@@ -367,11 +367,10 @@
         <span class="badge rounded-pill bg-light bg-opacity-10 text-light border border-light border-opacity-15 fw-medium d-none d-sm-inline-block" style="font-size: 0.68rem;">Live Classroom</span>
       </a>
       <div class="ms-auto d-flex align-items-center gap-2">
+        <a class="btn btn-sm btn-outline-light border-opacity-25" href="{% url 'student_hub' %}">
+          <i class="bi bi-mortarboard me-1"></i>Student Hub
+        </a>
         {% if user.is_authenticated %}
-          <span class="d-none d-md-inline-flex align-items-center gap-1 text-light text-opacity-75 small me-1">
-            <i class="bi bi-person-circle"></i>
-            <span class="fw-medium">{{ user.username }}</span>
-          </span>
           <a class="btn btn-sm btn-outline-light border-opacity-25" href="{% url 'lecturer_dashboard' %}">
             <i class="bi bi-grid-1x2 me-1"></i>Dashboard
           </a>
