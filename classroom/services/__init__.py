@@ -25,6 +25,7 @@ from .homework_docs import HomeworkDocService
 from .interactions import ClassroomInteractionService
 from .photo_headcount import PhotoHeadcountService
 from .roster import RosterService
+from .validators import StudentIdentityValidator
 
 __all__ = [
     "AttendanceRegistrationService",
@@ -49,6 +50,7 @@ __all__ = [
     "SessionClosedError",
     "SmartClassError",
     "SpreadsheetExportService",
+    "StudentIdentityValidator",
     "TokenExpiredError",
     "UnreadablePhotoError",
     "ValidationProblemError",

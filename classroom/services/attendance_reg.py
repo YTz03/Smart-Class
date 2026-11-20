@@ -13,6 +13,7 @@ from classroom.services.errors import (
     ValidationProblemError,
 )
 from classroom.services.roster import RosterService
+from classroom.services.validators import StudentIdentityValidator
 
 
 class AttendanceRegistrationService:
@@ -34,10 +35,9 @@ class AttendanceRegistrationService:
         device_cookie_id: str = "",
         timestamp: float | None = None,
     ) -> AttendanceRecord:
-        sid = str(student_id or "").strip()
-        name = str(student_name or "").strip()
-        if not sid or not name:
-            raise ValidationProblemError("Both Student ID and Full Name are required.")
+        sid, name = StudentIdentityValidator.validate_id_and_name(
+            student_id, student_name
+        )
 
         if not session.is_active():
             raise SessionClosedError(
@@ -113,13 +113,13 @@ class AttendanceRegistrationService:
         record: AttendanceRecord,
         approve: bool,
         add_to_roster: bool = False,
-    ) -> AttendanceRecord:
+    ) -> AttendanceRecord | None:
+        from classroom.models import CourseRosterEntry
+
         with transaction.atomic():
             if approve:
                 record.approval_status = AttendanceRecord.ApprovalStatus.APPROVED
                 if add_to_roster and record.roster_entry is None:
-                    from classroom.models import CourseRosterEntry
-
                     entry, _ = RosterService.upsert_entry(
                         course=record.session.course,
                         student_id=record.student_id,
@@ -131,10 +131,21 @@ class AttendanceRegistrationService:
                 record.save(
                     update_fields=["approval_status", "roster_entry", "not_on_roster"]
                 )
-            else:
-                record.approval_status = AttendanceRecord.ApprovalStatus.REJECTED
-                record.save(update_fields=["approval_status"])
-        return record
+                return record
+
+            is_on_roster = (
+                (record.roster_entry_id is not None and not record.not_on_roster)
+                or CourseRosterEntry.objects.filter(
+                    course=record.session.course, student_id=record.student_id
+                ).exists()
+            )
+            if not is_on_roster:
+                record.delete()
+                return None
+
+            record.approval_status = AttendanceRecord.ApprovalStatus.REJECTED
+            record.save(update_fields=["approval_status"])
+            return record
 
     @classmethod
     def set_manual_status(
@@ -155,15 +166,43 @@ class AttendanceRegistrationService:
                 f"Invalid attendance status '{status}'. Allowed: PRESENT, LATE, ABSENT."
             )
 
-        sid = str(student_id or "").strip()
-        if not sid:
-            raise ValidationProblemError("Student ID is required.")
+        from classroom.models import CourseRosterEntry
 
-        roster_entry = RosterService.find_by_student_id(session.course, sid)
-        resolved_name = (
-            str(student_name or "").strip()
-            or (roster_entry.full_name if roster_entry else sid)
-        )
+        raw_sid = str(student_id or "").strip()
+        norm_sid = StudentIdentityValidator.normalize_id_for_lookup(raw_sid)
+        roster_entry = RosterService.find_by_student_id(session.course, raw_sid)
+        if roster_entry is None and raw_sid:
+            roster_entry = CourseRosterEntry.objects.filter(
+                course=session.course, student_id=raw_sid
+            ).first()
+        existing_rec = None
+        if roster_entry is None and raw_sid:
+            existing_rec = AttendanceRecord.objects.filter(
+                session=session, student_id__in=[raw_sid, norm_sid]
+            ).first()
+
+        raw_name = str(student_name or "").strip()
+        if roster_entry is not None:
+            sid = roster_entry.student_id
+            if raw_name:
+                try:
+                    resolved_name = StudentIdentityValidator.validate_full_name(raw_name)
+                except ValidationProblemError:
+                    resolved_name = roster_entry.full_name
+            else:
+                resolved_name = roster_entry.full_name
+        elif existing_rec is not None:
+            sid = existing_rec.student_id
+            if raw_name:
+                try:
+                    resolved_name = StudentIdentityValidator.validate_full_name(raw_name)
+                except ValidationProblemError:
+                    resolved_name = existing_rec.student_name
+            else:
+                resolved_name = existing_rec.student_name
+        else:
+            sid = StudentIdentityValidator.validate_israeli_id(student_id)
+            resolved_name = StudentIdentityValidator.validate_full_name(raw_name)
 
         record, _ = AttendanceRecord.objects.update_or_create(
             session=session,

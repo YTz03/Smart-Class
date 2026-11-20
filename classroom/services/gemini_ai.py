@@ -24,10 +24,29 @@ MEDIA_SUMMARY_MIME = {
 
 
 class SessionSummaryDraftSchema(BaseModel):
-    executive_summary: str
-    key_concepts: list[str]
-    topic_timeline: list[str]
-    action_items: list[str]
+    executive_summary: str = Field(
+        description=(
+            "A comprehensive 2-3 paragraph (6-10 sentences) academic executive summary "
+            "covering: (1) core problem and motivation introduced in the lecture, "
+            "(2) technical mechanisms, defaults, and trade-offs (explaining how and why, "
+            "not just listing topic names), and (3) student Q&A, pitfalls, and practical takeaways."
+        )
+    )
+    key_concepts: list[str] = Field(
+        description=(
+            "Key concepts formatted as 'Concept Name — 1-sentence technical explanation from the lecture'."
+        )
+    )
+    topic_timeline: list[str] = Field(
+        description=(
+            "Chronological segments formatted as 'MM:SS — Segment Title: summary of what was explained'."
+        )
+    )
+    action_items: list[str] = Field(
+        description=(
+            "Specific homework, labs, readings, tasks, and deadlines mentioned in the lecture."
+        )
+    )
 
 
 class StudentSubmissionReviewSchema(BaseModel):
@@ -95,12 +114,27 @@ class GeminiAIService:
             )
 
         prompt = (
-            f"Analyze lecture '{session.title}' for course '{session.course.title}'. "
-            "Return strictly valid JSON with these exact keys and types:\n"
-            '{"executive_summary": "concise overview string", '
-            '"key_concepts": ["term 1", "term 2"], '
-            '"topic_timeline": ["00:00 segment 1", "15:00 segment 2"], '
-            '"action_items": ["follow-up task 1", "follow-up task 2"]}'
+            f"Analyze lecture '{session.title}' for course '{session.course.title}' "
+            "and produce a thorough, student-ready academic lecture summary grounded strictly in the content provided.\n\n"
+            "Requirements for each JSON field:\n"
+            "1. executive_summary: Write an in-depth, multi-paragraph executive summary (2-3 paragraphs, 6-10 sentences total) "
+            "separated by newline breaks. Do NOT write a generic 1-sentence overview listing topics. Synthesize:\n"
+            "   - Paragraph 1 (Problem & Context): What problem, motivation, or scenario opened the lecture and why it matters.\n"
+            "   - Paragraph 2 (Technical Mechanisms & Trade-offs): Explain the core mechanisms, rules, system defaults, "
+            "and engineering trade-offs discussed (the 'how' and 'why', not just terminology).\n"
+            "   - Paragraph 3 (Q&A, Pitfalls & Takeaways): Highlight important edge cases, any student questions answered, "
+            "common mistakes to avoid, and key practical conclusions.\n"
+            "2. key_concepts: List each major concept using the format "
+            "'Concept Name — concise 1-sentence technical explanation from the lecture'.\n"
+            "3. topic_timeline: List chronological segments using the format "
+            "'MM:SS — Segment Title: concrete summary of what was covered'.\n"
+            "4. action_items: List every concrete homework task, repository/assignment instruction, reading, quiz prep, "
+            "and deadline stated in the lecture.\n\n"
+            "Return strictly valid JSON matching this structure:\n"
+            '{"executive_summary": "Paragraph 1...\\n\\nParagraph 2...\\n\\nParagraph 3...", '
+            '"key_concepts": ["Concept 1 — technical explanation", "Concept 2 — technical explanation"], '
+            '"topic_timeline": ["00:00 — Intro: summary", "02:00 — Deep Dive: summary"], '
+            '"action_items": ["Concrete task with deadline"]}'
         )
 
         uploaded_remote = None
@@ -126,6 +160,7 @@ class GeminiAIService:
                 contents=contents,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
+                    response_schema=SessionSummaryDraftSchema,
                 ),
             )
             parsed = SessionSummaryDraftSchema.model_validate_json(response.text)
@@ -169,6 +204,20 @@ class GeminiAIService:
         session.video_summary_draft = validated
         session.video_summary_published = validated
         session.summary_status = LectureSession.SummaryStatus.PUBLISHED
+        session.save(
+            update_fields=[
+                "video_summary_draft",
+                "video_summary_published",
+                "summary_status",
+            ]
+        )
+        return session
+
+    @staticmethod
+    def delete_session_summary(session: LectureSession) -> LectureSession:
+        session.video_summary_draft = None
+        session.video_summary_published = None
+        session.summary_status = LectureSession.SummaryStatus.NONE
         session.save(
             update_fields=[
                 "video_summary_draft",

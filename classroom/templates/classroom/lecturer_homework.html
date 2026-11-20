@@ -21,7 +21,7 @@
     <a href="{% url 'course_detail' assignment.course.id %}" class="btn btn-outline-secondary">
       <i class="bi bi-arrow-left me-1"></i>Back to Course
     </a>
-    <a href="{% url 'student_homework' assignment.id %}" target="_blank" class="btn btn-outline-primary">
+    <a href="{% url 'student_homework' assignment.id %}?preview=lecturer" target="_blank" class="btn btn-outline-primary">
       <i class="bi bi-box-arrow-up-right me-1"></i>Student Page
     </a>
   </div>

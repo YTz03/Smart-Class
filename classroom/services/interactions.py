@@ -5,6 +5,7 @@ from django.utils import timezone
 from classroom.models import (
     Comment,
     CommentReply,
+    CommentUpvote,
     LectureSession,
     Poll,
     PollOption,
@@ -16,6 +17,7 @@ from classroom.services.errors import (
     PollClosedError,
     ValidationProblemError,
 )
+from classroom.services.validators import StudentIdentityValidator
 
 POLL_PRESETS = {
     Poll.PresetType.UNDERSTANDING: (
@@ -47,12 +49,11 @@ class ClassroomInteractionService:
         body: str,
         is_anonymous_to_peers: bool = False,
     ) -> Comment:
-        sid = str(student_id or "").strip()
-        name = str(student_name or "").strip()
+        sid, name = StudentIdentityValidator.validate_id_and_name(
+            student_id, student_name
+        )
         text = str(body or "").strip()
         cat = str(category or Comment.Category.QUESTION).strip().upper()
-        if not sid or not name:
-            raise ValidationProblemError("Both Student ID and Full Name are required.")
         if not text:
             raise ValidationProblemError("Comment body cannot be empty.")
         if cat not in {Comment.Category.QUESTION, Comment.Category.SUGGESTION}:
@@ -66,6 +67,7 @@ class ClassroomInteractionService:
             category=cat,
             body=text,
             is_anonymous_to_peers=bool(is_anonymous_to_peers),
+            submitted_during_live=session.is_active(),
         )
 
     @staticmethod
@@ -78,17 +80,22 @@ class ClassroomInteractionService:
         is_anonymous_to_peers: bool = False,
     ) -> CommentReply:
         text = str(body or "").strip()
-        aid = str(author_id or "").strip()
-        aname = str(author_name or "").strip()
-        if not aid or not aname:
-            raise ValidationProblemError("Reply author ID and name are required.")
-        if not text:
-            raise ValidationProblemError("Reply body cannot be empty.")
         role = (
             CommentReply.AuthorRole.LECTURER
             if author_role == CommentReply.AuthorRole.LECTURER
             else CommentReply.AuthorRole.STUDENT
         )
+        if role == CommentReply.AuthorRole.STUDENT:
+            aid, aname = StudentIdentityValidator.validate_id_and_name(
+                author_id, author_name
+            )
+        else:
+            aid = str(author_id or "").strip()
+            aname = str(author_name or "").strip()
+            if not aid or not aname:
+                raise ValidationProblemError("Reply author ID and name are required.")
+        if not text:
+            raise ValidationProblemError("Reply body cannot be empty.")
         return CommentReply.objects.create(
             comment=comment,
             author_role=role,
@@ -101,12 +108,21 @@ class ClassroomInteractionService:
         )
 
     @staticmethod
-    def upvote_comment(comment_id: int) -> int:
-        updated = Comment.objects.filter(pk=comment_id, is_hidden=False).update(
-            upvotes=F("upvotes") + 1
-        )
-        if not updated:
+    def upvote_comment(comment_id: int, student_id: str) -> int:
+        sid = StudentIdentityValidator.validate_israeli_id(student_id)
+        comment = Comment.objects.filter(pk=comment_id, is_hidden=False).first()
+        if comment is None:
             raise NotFoundProblemError(f"Comment {comment_id} was not found.")
+        try:
+            with transaction.atomic():
+                CommentUpvote.objects.create(comment=comment, student_id=sid)
+                Comment.objects.filter(pk=comment.pk).update(
+                    upvotes=F("upvotes") + 1
+                )
+        except IntegrityError as exc:
+            raise DuplicateVoteError(
+                f"Student {sid} has already upvoted this question."
+            ) from exc
         return Comment.objects.values_list("upvotes", flat=True).get(pk=comment_id)
 
     @staticmethod
@@ -117,7 +133,8 @@ class ClassroomInteractionService:
             comment.save(update_fields=["is_resolved"])
         elif act == "pin":
             comment.is_pinned = not comment.is_pinned
-            comment.save(update_fields=["is_pinned"])
+            comment.pinned_at = timezone.now() if comment.is_pinned else None
+            comment.save(update_fields=["is_pinned", "pinned_at"])
         elif act == "delete":
             comment.delete()
             return None
@@ -132,41 +149,62 @@ class ClassroomInteractionService:
 
     @staticmethod
     def serialize_comments(
-        session: LectureSession, viewer_is_lecturer: bool = False
+        session: LectureSession,
+        viewer_is_lecturer: bool = False,
+        student_id: str = "",
     ) -> list[dict]:
         qs = session.comments.prefetch_related("replies")
-        if not viewer_is_lecturer:
-            qs = qs.filter(is_hidden=False)
-        items = []
-        mode_badge = "LIVE" if session.is_active() else "OFFLINE"
-        for c in qs:
-            items.append(
-                {
-                    "id": c.id,
-                    "category": c.category,
-                    "body": c.body,
-                    "author_display": c.visible_author(for_lecturer=viewer_is_lecturer),
-                    "is_anonymous_to_peers": c.is_anonymous_to_peers,
-                    "is_pinned": c.is_pinned,
-                    "is_resolved": c.is_resolved,
-                    "is_hidden": c.is_hidden,
-                    "upvotes": c.upvotes,
-                    "session_mode": mode_badge,
-                    "created_at": c.created_at.isoformat(),
-                    "replies": [
-                        {
-                            "id": r.id,
-                            "author_role": r.author_role,
-                            "author_display": r.visible_author(
-                                for_lecturer=viewer_is_lecturer
-                            ),
-                            "body": r.body,
-                            "created_at": r.created_at.isoformat(),
-                        }
-                        for r in c.replies.all()
-                    ],
-                }
+        if viewer_is_lecturer:
+            qs = qs.order_by(
+                "-is_pinned",
+                F("pinned_at").asc(nulls_last=True),
+                "-created_at",
+                "-id",
             )
+        else:
+            qs = qs.filter(is_hidden=False)
+        sid = StudentIdentityValidator.normalize_id_for_lookup(student_id)
+        upvoted_ids: set[int] = set()
+        if sid:
+            upvoted_ids = set(
+                CommentUpvote.objects.filter(
+                    comment__session=session, student_id=sid
+                ).values_list("comment_id", flat=True)
+            )
+        items = []
+        for c in qs:
+            entry = {
+                "id": c.id,
+                "category": c.category,
+                "body": c.body,
+                "author_display": c.visible_author(for_lecturer=viewer_is_lecturer),
+                "is_anonymous_to_peers": c.is_anonymous_to_peers,
+                "is_pinned": c.is_pinned,
+                "is_resolved": c.is_resolved,
+                "is_hidden": c.is_hidden,
+                "upvotes": c.upvotes,
+                "has_upvoted": c.id in upvoted_ids,
+                "replies": [
+                    {
+                        "id": r.id,
+                        "author_role": r.author_role,
+                        "author_display": r.visible_author(
+                            for_lecturer=viewer_is_lecturer
+                        ),
+                        "body": r.body,
+                        "created_at": r.created_at.isoformat(),
+                    }
+                    for r in c.replies.all()
+                ],
+            }
+            if viewer_is_lecturer:
+                local_dt = timezone.localtime(c.created_at)
+                sub_mode = "LIVE" if c.submitted_during_live else "OFFLINE"
+                entry["created_at"] = local_dt.isoformat()
+                entry["submitted_at_display"] = local_dt.strftime("%d/%m/%Y %H:%M")
+                entry["submitted_session_mode"] = sub_mode
+                entry["session_mode"] = sub_mode
+            items.append(entry)
         return items
 
     @classmethod
@@ -242,7 +280,7 @@ class ClassroomInteractionService:
     def serialize_poll(
         cls, poll: Poll, viewer_is_lecturer: bool = False, student_id: str = ""
     ) -> dict:
-        sid = str(student_id or "").strip()
+        sid = StudentIdentityValidator.normalize_id_for_lookup(student_id)
         has_voted = bool(
             sid and PollVote.objects.filter(poll=poll, student_id=sid).exists()
         )
@@ -287,9 +325,7 @@ class ClassroomInteractionService:
 
     @classmethod
     def cast_vote(cls, poll: Poll, option_id: int, student_id: str) -> dict:
-        sid = str(student_id or "").strip()
-        if not sid:
-            raise ValidationProblemError("Student ID is required to vote.")
+        sid = StudentIdentityValidator.validate_israeli_id(student_id)
         if not poll.is_active:
             raise PollClosedError("This poll has already been closed.")
         option = PollOption.objects.filter(pk=option_id, poll=poll).first()

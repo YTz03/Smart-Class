@@ -14,29 +14,43 @@
 
 <!-- Persistent Student Identity Bar -->
 <div class="card p-3 mb-4">
-  <div class="row g-2 align-items-end">
+  <div id="identity-saved-view" class="d-none d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div class="d-flex align-items-center flex-wrap gap-2">
+      <span class="sc-pill sc-pill-success"><i class="bi bi-person-check me-1"></i>Saved Identity</span>
+      <span class="fw-semibold" dir="auto" id="stu-display-name"></span>
+      <span class="sc-pill sc-pill-indigo font-mono" id="stu-display-id"></span>
+    </div>
+    <button type="button" id="change-id-btn" class="btn btn-sm btn-outline-secondary">
+      <i class="bi bi-pencil-square me-1"></i>Change
+    </button>
+  </div>
+
+  <div id="identity-edit-view" class="row g-2 align-items-end">
     <div class="col-md-5">
-      <label class="form-label small fw-semibold mb-1"><i class="bi bi-person-vcard me-1 text-primary"></i>Student ID (Required)</label>
-      <input type="text" id="stu-id" class="form-control font-mono" placeholder="e.g. 318920100" required>
+      <label class="form-label small fw-semibold mb-1"><i class="bi bi-person-vcard me-1 text-primary"></i>Israeli ID Number (Required)</label>
+      <input type="text" id="stu-id" class="form-control font-mono" inputmode="numeric" maxlength="9" placeholder="9-digit ID (e.g. 318920105)" required>
     </div>
     <div class="col-md-5">
       <label class="form-label small fw-semibold mb-1"><i class="bi bi-person me-1 text-primary"></i>Full Name (Required)</label>
-      <input type="text" id="stu-name" class="form-control" dir="auto" placeholder="Full Name" required>
+      <input type="text" id="stu-name" class="form-control" dir="auto" placeholder="First & Last Name" required>
     </div>
     <div class="col-md-2 d-grid">
-      <button id="save-id-btn" class="btn btn-outline-dark">
+      <button type="button" id="save-id-btn" class="btn btn-outline-dark">
         <i class="bi bi-check2-circle me-1"></i>Save ID
       </button>
     </div>
   </div>
+  <div id="identity-form-msg" class="small text-danger mt-2 d-none"></div>
 </div>
 
-<ul class="nav nav-pills sc-nav-pills mb-4" role="tablist">
-  <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-checkin"><i class="bi bi-qr-code me-1"></i>Check-In</button></li>
-  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-qa"><i class="bi bi-chat-left-text me-1"></i>Q&amp;A</button></li>
-  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-poll"><i class="bi bi-bar-chart me-1"></i>Active Poll</button></li>
-  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-summary"><i class="bi bi-journal-text me-1"></i>Published Summary</button></li>
-  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-hw"><i class="bi bi-code-slash me-1"></i>Homework</button></li>
+<div id="stu-access-banner" class="alert alert-secondary d-none mb-3" role="status"></div>
+
+<ul class="nav nav-pills sc-nav-pills mb-4" id="stu-nav-tabs" role="tablist">
+  <li class="nav-item"><button id="btn-tab-checkin" class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-checkin"><i class="bi bi-qr-code me-1"></i>Check-In</button></li>
+  <li class="nav-item sc-gated-tab d-none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-qa"><i class="bi bi-chat-left-text me-1"></i>Q&amp;A</button></li>
+  <li class="nav-item sc-gated-tab d-none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-poll"><i class="bi bi-bar-chart me-1"></i>Active Poll</button></li>
+  <li class="nav-item sc-gated-tab d-none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-summary"><i class="bi bi-journal-text me-1"></i>Published Summary</button></li>
+  <li class="nav-item sc-gated-tab d-none"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-hw"><i class="bi bi-code-slash me-1"></i>Homework</button></li>
 </ul>
 
 <div class="tab-content">
@@ -106,31 +120,8 @@
   <div class="tab-pane fade" id="tab-hw">
     <div class="card p-4">
       <h2 class="h5 fw-bold mb-3">Course Homework Portal</h2>
-      <div class="list-group">
-        {% for hw in assignments %}
-        <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 py-3">
-          <div>
-            <div dir="auto" class="fw-bold">{{ hw.title }}</div>
-            {% if hw.has_attachment %}
-            <div class="small text-muted mt-1">
-              <i class="bi bi-paperclip me-1"></i>{{ hw.attachment_name }} ({{ hw.attachment_size_display }})
-            </div>
-            {% endif %}
-          </div>
-          <div class="d-flex gap-2">
-            {% if hw.has_attachment %}
-            <a href="{% url 'homework_attachment' hw.id %}?download=1" class="btn btn-sm btn-outline-secondary">
-              <i class="bi bi-download me-1"></i>Brief
-            </a>
-            {% endif %}
-            <a href="{% url 'student_homework' hw.id %}" class="btn btn-sm btn-outline-primary">
-              Submit / View Score <i class="bi bi-arrow-right ms-1"></i>
-            </a>
-          </div>
-        </div>
-        {% empty %}
+      <div id="stu-hw-list" class="list-group">
         <div class="text-muted text-center py-3">No homework assignments yet.</div>
-        {% endfor %}
       </div>
     </div>
   </div>
@@ -140,24 +131,90 @@
 {% block extra_js %}
 <script>
 const CODE = "{{ session.session_code }}";
+const COOKIE_SID = "{{ saved_student_id|default:''|escapejs }}";
+const COOKIE_NAME = "{{ saved_student_name|default:''|escapejs }}";
+
 const sidEl = document.getElementById("stu-id");
 const nameEl = document.getElementById("stu-name");
-sidEl.value = localStorage.getItem("smartclass_student_id") || "";
-nameEl.value = localStorage.getItem("smartclass_student_name") || "";
+const savedViewEl = document.getElementById("identity-saved-view");
+const editViewEl = document.getElementById("identity-edit-view");
+const displayNameEl = document.getElementById("stu-display-name");
+const displayIdEl = document.getElementById("stu-display-id");
+const identityMsgEl = document.getElementById("identity-form-msg");
 
 const tokenEl = document.getElementById("checkin-token");
 let autoCheckInDone = false;
 
-function persistStudentId() {
-  const sid = sidEl.value.trim();
-  const sname = nameEl.value.trim();
-  localStorage.setItem("smartclass_student_id", sid);
-  localStorage.setItem("smartclass_student_name", sname);
+let activeStudentId = "";
+let activeStudentName = "";
+
+function renderIdentityMode(isSaved, prefillSid = "", prefillName = "") {
+  if (isSaved && activeStudentId && activeStudentName) {
+    displayNameEl.textContent = activeStudentName;
+    displayIdEl.textContent = activeStudentId;
+    sidEl.value = activeStudentId;
+    nameEl.value = activeStudentName;
+    savedViewEl.classList.remove("d-none");
+    editViewEl.classList.add("d-none");
+    identityMsgEl.classList.add("d-none");
+  } else {
+    sidEl.value = prefillSid;
+    nameEl.value = prefillName;
+    savedViewEl.classList.add("d-none");
+    editViewEl.classList.remove("d-none");
+  }
+}
+
+function saveIdentityLocally(sid, sname) {
+  activeStudentId = String(sid || "").trim();
+  activeStudentName = String(sname || "").trim();
+  if (activeStudentId && activeStudentName) {
+    localStorage.setItem("smartclass_student_id", activeStudentId);
+    localStorage.setItem("smartclass_student_name", activeStudentName);
+  } else {
+    localStorage.removeItem("smartclass_student_id");
+    localStorage.removeItem("smartclass_student_name");
+  }
+  return { sid: activeStudentId, sname: activeStudentName };
+}
+
+function getActiveIdentity() {
+  const sid = activeStudentId || sidEl.value.trim();
+  const sname = activeStudentName || nameEl.value.trim();
   return { sid, sname };
 }
 
+const initialSid = (COOKIE_SID || localStorage.getItem("smartclass_student_id") || "").trim();
+const initialName = (COOKIE_NAME || localStorage.getItem("smartclass_student_name") || "").trim();
+if (initialSid && initialName) {
+  saveIdentityLocally(initialSid, initialName);
+  renderIdentityMode(true);
+} else {
+  renderIdentityMode(false, initialSid, initialName);
+}
+
+async function identifyStudent(sid, sname = null) {
+  const cleanSid = String(sid || "").trim();
+  const payload = { student_id: cleanSid };
+  if (sname !== null) {
+    payload.student_name = String(sname || "").trim();
+  }
+  try {
+    const res = await fetch(`/api/v1/sessions/${CODE}/identify/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, data };
+  } catch (e) {
+    return { ok: false, data: { detail: "Network error while verifying identity." } };
+  }
+}
+
 async function submitCheckIn() {
-  const { sid, sname } = persistStudentId();
+  const sid = (activeStudentId || sidEl.value).trim();
+  const sname = (activeStudentName || nameEl.value).trim();
   const token = tokenEl.value.trim();
   const msg = document.getElementById("checkin-msg");
   if (!sid || !sname) {
@@ -185,24 +242,72 @@ async function submitCheckIn() {
   const data = await res.json();
   if (res.ok) {
     autoCheckInDone = true;
+    saveIdentityLocally(data.student_id || sid, data.student_name || sname);
+    renderIdentityMode(true);
     msg.className = "mt-3 alert alert-success";
     const note = data.not_on_roster ? " (Pending lecturer roster approval)" : "";
     msg.textContent = `Checked in as ${data.status}${note}.`;
     if (window.history && window.history.replaceState) {
       window.history.replaceState({}, "", window.location.pathname);
     }
+    await refreshStudent();
   } else {
     msg.className = "mt-3 alert alert-danger";
     msg.textContent = data.detail || "Check-in failed.";
   }
 }
 
-document.getElementById("save-id-btn").addEventListener("click", () => {
-  persistStudentId();
-  if (tokenEl.value.trim() && !autoCheckInDone) {
-    submitCheckIn();
+document.getElementById("change-id-btn").addEventListener("click", async () => {
+  const prevSid = activeStudentId;
+  const prevName = activeStudentName;
+  saveIdentityLocally("", "");
+  await identifyStudent("", "");
+  renderIdentityMode(false, prevSid, prevName);
+  identityMsgEl.classList.add("d-none");
+  await refreshStudent();
+  sidEl.focus();
+});
+
+document.getElementById("save-id-btn").addEventListener("click", async () => {
+  const rawSid = sidEl.value.trim();
+  const rawName = nameEl.value.trim();
+  if (!rawSid && !rawName) {
+    saveIdentityLocally("", "");
+    await identifyStudent("", "");
+    renderIdentityMode(false, "", "");
+    identityMsgEl.classList.add("d-none");
+    await refreshStudent();
+    return;
   }
-  refreshStudent();
+  if (!rawSid || !rawName) {
+    identityMsgEl.textContent = "Please enter both a valid Israeli ID and Full Name (first and last name).";
+    identityMsgEl.classList.remove("d-none");
+    (!rawSid ? sidEl : nameEl).focus();
+    return;
+  }
+  const idResult = await identifyStudent(rawSid, rawName);
+  if (!idResult.ok) {
+    identityMsgEl.textContent = idResult.data.detail || "Invalid Israeli ID or Full Name.";
+    identityMsgEl.classList.remove("d-none");
+    return;
+  }
+  const normSid = (idResult.data && idResult.data.student_id) || rawSid;
+  const normName = (idResult.data && idResult.data.student_name) || rawName;
+  saveIdentityLocally(normSid, normName);
+  renderIdentityMode(true);
+  if (tokenEl.value.trim() && !autoCheckInDone) {
+    await submitCheckIn();
+  }
+  await refreshStudent();
+});
+
+[sidEl, nameEl].forEach((el) => {
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      document.getElementById("save-id-btn").click();
+    }
+  });
 });
 
 document.getElementById("checkin-form").addEventListener("submit", async (e) => {
@@ -212,11 +317,20 @@ document.getElementById("checkin-form").addEventListener("submit", async (e) => 
 
 if (tokenEl.value.trim()) {
   submitCheckIn();
+} else {
+  identifyStudent(activeStudentId, activeStudentId ? activeStudentName : "").then((idRes) => {
+    if (activeStudentId && idRes && !idRes.ok) {
+      saveIdentityLocally("", "");
+      renderIdentityMode(false, "", "");
+      identifyStudent("", "");
+    }
+    refreshStudent();
+  });
 }
 
 document.getElementById("qa-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const { sid, sname } = persistStudentId();
+  const { sid, sname } = getActiveIdentity();
   const res = await fetch(`/api/v1/sessions/${CODE}/comments/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -242,14 +356,35 @@ document.getElementById("qa-form").addEventListener("submit", async (e) => {
 });
 
 async function refreshStudent() {
-  const sid = encodeURIComponent(sidEl.value.trim());
-  const res = await fetch(`/api/v1/sessions/${CODE}/live-state/?student_id=${sid}`);
+  const sid = encodeURIComponent(activeStudentId);
+  const res = await fetch(`/api/v1/sessions/${CODE}/live-state/?portal=student&student_id=${sid}`);
   if (!res.ok) return;
   const data = await res.json();
 
   const badge = document.getElementById("stu-mode-badge");
   badge.textContent = data.qa_mode;
   badge.className = data.qa_mode === "LIVE" ? "badge-live fs-6" : "badge-offline fs-6";
+
+  const access = data.student_access || { allowed: false, status: "UNIDENTIFIED", message: "" };
+  const banner = document.getElementById("stu-access-banner");
+  const gatedTabs = document.querySelectorAll(".sc-gated-tab");
+  if (access.allowed) {
+    gatedTabs.forEach((el) => el.classList.remove("d-none"));
+    banner.classList.add("d-none");
+  } else {
+    gatedTabs.forEach((el) => el.classList.add("d-none"));
+    const checkinBtn = document.getElementById("btn-tab-checkin");
+    if (checkinBtn && !checkinBtn.classList.contains("active") && window.bootstrap && bootstrap.Tab) {
+      bootstrap.Tab.getOrCreateInstance(checkinBtn).show();
+    }
+    let alertClass = "alert-secondary";
+    if (access.status === "REJECTED") alertClass = "alert-danger";
+    else if (access.status === "PENDING") alertClass = "alert-info";
+    else if (access.status === "NOT_ENROLLED") alertClass = "alert-warning";
+    banner.className = `alert ${alertClass} mb-3`;
+    banner.textContent = access.message || "Enter your Student ID or complete Check-In to unlock class features.";
+    banner.classList.remove("d-none");
+  }
 
   // Active poll
   const pBox = document.getElementById("stu-active-poll");
@@ -277,7 +412,7 @@ async function refreshStudent() {
         btn.className = "btn btn-outline-primary w-100 text-start mb-2 py-2";
         btn.textContent = opt.label;
         btn.onclick = async () => {
-          const { sid: s } = persistStudentId();
+          const { sid: s } = getActiveIdentity();
           await fetch(`/api/v1/polls/${p.id}/vote/`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -324,9 +459,24 @@ async function refreshStudent() {
     const row = document.createElement("div");
     row.className = "d-flex gap-2 mb-2";
     const upBtn = document.createElement("button");
-    upBtn.className = "btn btn-sm btn-outline-secondary";
-    upBtn.textContent = `Upvote (${c.upvotes})`;
-    upBtn.onclick = async () => { await fetch(`/api/v1/comments/${c.id}/upvote/`, { method: "POST" }); refreshStudent(); };
+    if (c.has_upvoted) {
+      upBtn.className = "btn btn-sm btn-primary";
+      upBtn.disabled = true;
+      upBtn.textContent = `✓ Upvoted (${c.upvotes})`;
+    } else {
+      upBtn.className = "btn btn-sm btn-outline-secondary";
+      upBtn.textContent = `Upvote (${c.upvotes})`;
+      upBtn.onclick = async () => {
+        upBtn.disabled = true;
+        const { sid: s } = getActiveIdentity();
+        await fetch(`/api/v1/comments/${c.id}/upvote/`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ student_id: s }),
+        });
+        refreshStudent();
+      };
+    }
     row.appendChild(upBtn);
     card.append(top, body, row);
 
@@ -344,12 +494,12 @@ async function refreshStudent() {
     const repSend = document.createElement("button");
     repSend.className = "btn btn-outline-primary"; repSend.textContent = "Reply";
     repSend.onclick = async () => {
-      const { sid: s, sname } = persistStudentId();
+      const { sid: s, sname } = getActiveIdentity();
       if (!repIn.value.trim()) return;
       await fetch(`/api/v1/comments/${c.id}/replies/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ author_id: s, author_name: sname, body: repIn.value.trim() }),
+        body: JSON.stringify({ portal: "student", author_id: s, author_name: sname, body: repIn.value.trim() }),
       });
       refreshStudent();
     };
@@ -365,7 +515,7 @@ async function refreshStudent() {
     const s = data.published_summary;
     const wrap = document.createElement("div");
     const h1 = document.createElement("h3"); h1.className = "h5 fw-bold"; h1.textContent = "Executive Summary";
-    const p1 = document.createElement("p"); p1.dir = "auto"; p1.textContent = s.executive_summary;
+    const p1 = document.createElement("p"); p1.dir = "auto"; p1.style.whiteSpace = "pre-line"; p1.textContent = s.executive_summary;
     wrap.append(h1, p1);
     [["Key Technical Concepts", s.key_concepts], ["Topic Timeline", s.topic_timeline], ["Next-Class Action Items", s.action_items]].forEach(([title, arr]) => {
       const h = document.createElement("h4"); h.className = "h6 fw-bold mt-3"; h.textContent = title;
@@ -374,6 +524,68 @@ async function refreshStudent() {
       wrap.append(h, ul);
     });
     sumBox.replaceChildren(wrap);
+  } else {
+    const emptySum = document.createElement("p");
+    emptySum.className = "text-muted mb-0";
+    emptySum.textContent = "No published summary yet for this lecture.";
+    sumBox.replaceChildren(emptySum);
+  }
+
+  // Assignments list
+  const hwList = document.getElementById("stu-hw-list");
+  if (hwList) {
+    const assignments = data.assignments || [];
+    if (assignments.length === 0) {
+      const emptyHw = document.createElement("div");
+      emptyHw.className = "text-muted text-center py-3";
+      emptyHw.textContent = "No homework assignments yet.";
+      hwList.replaceChildren(emptyHw);
+    } else {
+      const hwFrag = document.createDocumentFragment();
+      assignments.forEach((hw) => {
+        const item = document.createElement("div");
+        item.className = "list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 py-3";
+
+        const left = document.createElement("div");
+        const titleEl = document.createElement("div");
+        titleEl.dir = "auto";
+        titleEl.className = "fw-bold";
+        titleEl.textContent = hw.title;
+        left.appendChild(titleEl);
+
+        if (hw.has_attachment) {
+          const att = document.createElement("div");
+          att.className = "small text-muted mt-1";
+          const icon = document.createElement("i");
+          icon.className = "bi bi-paperclip me-1";
+          att.append(icon, `${hw.attachment_name} (${hw.attachment_size_display})`);
+          left.appendChild(att);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "d-flex gap-2";
+        if (hw.has_attachment) {
+          const briefLink = document.createElement("a");
+          briefLink.href = `/homework/${hw.id}/attachment/?portal=student&download=1`;
+          briefLink.className = "btn btn-sm btn-outline-secondary";
+          const dlIcon = document.createElement("i");
+          dlIcon.className = "bi bi-download me-1";
+          briefLink.append(dlIcon, "Brief");
+          actions.appendChild(briefLink);
+        }
+        const openLink = document.createElement("a");
+        openLink.href = `/homework/${hw.id}/student/`;
+        openLink.className = "btn btn-sm btn-outline-primary";
+        const arrIcon = document.createElement("i");
+        arrIcon.className = "bi bi-arrow-right ms-1";
+        openLink.append("Submit / View Score ", arrIcon);
+        actions.appendChild(openLink);
+
+        item.append(left, actions);
+        hwFrag.appendChild(item);
+      });
+      hwList.replaceChildren(hwFrag);
+    }
   }
 }
 

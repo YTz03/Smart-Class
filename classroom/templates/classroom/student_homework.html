@@ -1,6 +1,36 @@
 {% extends "classroom/base.html" %}
-{% block title %}{{ assignment.title }} — Homework Portal{% endblock %}
+{% block title %}{% if has_access %}{{ assignment.title }}{% else %}{{ course.code }}{% endif %} — Homework Portal{% endblock %}
 {% block content %}
+{% if not has_access %}
+<div class="sc-section-header mb-4">
+  <div class="d-flex align-items-center gap-2 mb-1">
+    <span class="sc-pill sc-pill-indigo font-mono">{{ course.code }}</span>
+    <span class="sc-pill sc-pill-neutral">Student Homework Portal</span>
+  </div>
+  <h1 class="h3 fw-bold mb-2" dir="auto">{{ course.code }} — Verify Course Access</h1>
+  <p class="text-muted small mb-0">Homework materials and submissions are restricted to students on the course roster or approved by the lecturer during a class session.</p>
+</div>
+
+<div class="card p-4" style="max-width: 520px;">
+  <h2 class="h5 fw-bold mb-2"><i class="bi bi-shield-lock text-primary me-2"></i>Verify Your Student ID</h2>
+  <p class="small text-muted mb-3">Enter your Student ID to unlock this course's homework assignment.</p>
+  {% if gate_error %}
+  <div class="alert {% if access_status == 'REJECTED' %}alert-danger{% elif access_status == 'PENDING' %}alert-info{% else %}alert-warning{% endif %} mb-3" role="status">
+    {{ gate_error }}
+  </div>
+  {% endif %}
+  <form id="hw-verify-form" method="post">
+    {% csrf_token %}
+    <div class="mb-3">
+      <label class="form-label small fw-semibold" for="hw-gate-sid">Israeli ID Number</label>
+      <input type="text" name="student_id" id="hw-gate-sid" class="form-control form-control-lg font-mono" inputmode="numeric" maxlength="9" value="{{ entered_student_id }}" placeholder="9-digit ID (e.g. 318920105)" required>
+    </div>
+    <button type="submit" class="btn btn-primary w-100">
+      <i class="bi bi-unlock me-1"></i>Verify Course Access
+    </button>
+  </form>
+</div>
+{% else %}
 <div class="sc-section-header mb-4">
   <div class="d-flex align-items-center gap-2 mb-1">
     <span class="sc-pill sc-pill-indigo font-mono">{{ course.code }}</span>
@@ -40,18 +70,18 @@
       </button>
       {% endif %}
       {% if assignment.is_inline_viewable %}
-      <a href="{% url 'homework_attachment' assignment.id %}" target="_blank" class="btn btn-outline-primary">
+      <a href="{% url 'homework_attachment' assignment.id %}{% if not is_lecturer_preview %}?portal=student{% endif %}" target="_blank" class="btn btn-outline-primary">
         <i class="bi bi-box-arrow-up-right me-1"></i>Open
       </a>
       {% endif %}
-      <a href="{% url 'homework_attachment' assignment.id %}?download=1" class="btn btn-primary">
+      <a href="{% url 'homework_attachment' assignment.id %}?download=1{% if not is_lecturer_preview %}&amp;portal=student{% endif %}" class="btn btn-primary">
         <i class="bi bi-download me-1"></i>Download Assignment
       </a>
     </div>
   </div>
   {% if assignment.is_pdf_attachment %}
   <div class="collapse mt-3" id="pdf-preview-collapse">
-    <iframe src="{% url 'homework_attachment' assignment.id %}" title="{{ assignment.attachment_name }}" loading="lazy" class="w-100 rounded-3 border bg-light" style="height: 540px;"></iframe>
+    <iframe src="{% url 'homework_attachment' assignment.id %}{% if not is_lecturer_preview %}?portal=student{% endif %}" title="{{ assignment.attachment_name }}" loading="lazy" class="w-100 rounded-3 border bg-light" style="height: 540px;"></iframe>
   </div>
   {% endif %}
 </div>
@@ -64,12 +94,12 @@
       <form id="hw-submit-form">
         <div class="row g-2 mb-3">
           <div class="col-sm-6">
-            <label class="form-label small fw-semibold">Student ID</label>
-            <input type="text" id="hw-sid" class="form-control font-mono" placeholder="e.g. 318920100" required>
+            <label class="form-label small fw-semibold">Israeli ID Number</label>
+            <input type="text" id="hw-sid" class="form-control font-mono" inputmode="numeric" maxlength="9" placeholder="9-digit ID (e.g. 318920105)" required>
           </div>
           <div class="col-sm-6">
             <label class="form-label small fw-semibold">Full Name</label>
-            <input type="text" id="hw-name" class="form-control" dir="auto" placeholder="Full Name" required>
+            <input type="text" id="hw-name" class="form-control" dir="auto" placeholder="First & Last Name" required>
           </div>
         </div>
 
@@ -107,13 +137,30 @@
     </div>
   </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
 <script>
+{% if not has_access %}
+const gateForm = document.getElementById("hw-verify-form");
+const gateSidInput = document.getElementById("hw-gate-sid");
+const hasGateError = {% if gate_error %}true{% else %}false{% endif %};
+gateForm.addEventListener("submit", () => {
+  const sid = gateSidInput.value.trim();
+  if (sid) localStorage.setItem("smartclass_student_id", sid);
+});
+if (!hasGateError && !gateSidInput.value.trim()) {
+  const storedSid = (localStorage.getItem("smartclass_student_id") || "").trim();
+  if (storedSid) {
+    gateSidInput.value = storedSid;
+    gateForm.submit();
+  }
+}
+{% else %}
 const sidInput = document.getElementById("hw-sid");
 const nameInput = document.getElementById("hw-name");
-sidInput.value = localStorage.getItem("smartclass_student_id") || "";
+sidInput.value = localStorage.getItem("smartclass_student_id") || "{{ verified_student_id|escapejs }}";
 nameInput.value = localStorage.getItem("smartclass_student_name") || "";
 
 function saveIdentity() {
@@ -201,5 +248,6 @@ document.getElementById("check-review-btn").addEventListener("click", async () =
   box.className = "p-4 rounded-4 bg-light border";
   box.replaceChildren(container);
 });
+{% endif %}
 </script>
 {% endblock %}

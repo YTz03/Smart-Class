@@ -111,6 +111,11 @@ urlpatterns = [
         name="api_live_state",
     ),
     path(
+        "api/v1/sessions/<str:code>/identify/",
+        views.api_identify_student,
+        name="api_identify_student",
+    ),
+    path(
         "api/v1/sessions/<str:code>/checkin/",
         views.api_checkin,
         name="api_checkin",
@@ -194,6 +199,11 @@ urlpatterns = [
         "api/v1/sessions/<str:code>/summary/publish/",
         views.api_publish_summary,
         name="api_publish_summary",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/summary/delete/",
+        views.api_delete_summary,
+        name="api_delete_summary",
     ),
     path(
         "api/v1/homework/<int:hw_id>/submit/",

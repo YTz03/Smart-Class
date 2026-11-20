@@ -120,6 +120,7 @@
         </div>
       </div>
 
+      <div id="att-action-msg" class="small mb-2"></div>
       <div class="table-responsive sc-scroll border rounded-3" style="max-height: 360px;">
         <table class="table table-sm table-hover align-middle mb-0">
           <thead><tr><th>ID</th><th>Name</th><th>Status</th><th>Approval</th><th>Actions</th></tr></thead>
@@ -139,7 +140,7 @@
       </div>
       <p class="small text-muted mb-3">Upload <code>.vtt/.srt/.txt</code>, paste lecture notes, or upload <code>.mp4/.m4a/.mp3</code>.</p>
       <form id="summary-gen-form" class="mb-3">
-        <textarea id="summary-transcript" rows="3" class="form-control mb-2" dir="auto" placeholder="Paste transcript or notes..."></textarea>
+        <textarea id="summary-transcript" rows="3" class="form-control mb-2" style="overflow-y: hidden; resize: none; line-height: 1.5;" dir="auto" placeholder="Paste transcript or notes..."></textarea>
         <div class="row g-2">
           <div class="col-sm-8"><input type="file" id="summary-file" accept=".vtt,.srt,.txt,.mp4,.m4a,.mp3" class="form-control form-control-sm"></div>
           <div class="col-sm-4 d-grid"><button type="submit" id="summary-gen-btn" class="btn btn-sm btn-primary"><i class="bi bi-magic me-1"></i>Generate Draft</button></div>
@@ -149,23 +150,42 @@
       <div id="summary-editor" class="d-none border-top pt-3 mt-2">
         <div class="mb-2">
           <label class="form-label small fw-bold">1. Executive Summary</label>
-          <textarea id="edit-exec" rows="2" class="form-control form-control-sm" dir="auto"></textarea>
+          <textarea id="edit-exec" rows="2" class="form-control form-control-sm" style="overflow-y: hidden; resize: none; line-height: 1.5;" dir="auto"></textarea>
         </div>
         <div class="mb-2">
-          <label class="form-label small fw-bold">2. Key Technical Concepts (1 per line)</label>
-          <textarea id="edit-concepts" rows="3" class="form-control form-control-sm" dir="auto"></textarea>
+          <label class="form-label small fw-bold">2. Key Technical Concepts</label>
+          <textarea id="edit-concepts" rows="3" class="form-control form-control-sm" style="overflow-y: hidden; resize: none; line-height: 1.5;" dir="auto"></textarea>
         </div>
         <div class="mb-2">
-          <label class="form-label small fw-bold">3. Topic Timeline (1 per line)</label>
-          <textarea id="edit-timeline" rows="2" class="form-control form-control-sm" dir="auto"></textarea>
+          <label class="form-label small fw-bold">3. Topic Timeline</label>
+          <textarea id="edit-timeline" rows="2" class="form-control form-control-sm" style="overflow-y: hidden; resize: none; line-height: 1.5;" dir="auto"></textarea>
         </div>
         <div class="mb-3">
-          <label class="form-label small fw-bold">4. Next-Class Action Items (1 per line)</label>
-          <textarea id="edit-actions" rows="2" class="form-control form-control-sm" dir="auto"></textarea>
+          <label class="form-label small fw-bold">4. Next-Class Action Items</label>
+          <textarea id="edit-actions" rows="2" class="form-control form-control-sm" style="overflow-y: hidden; resize: none; line-height: 1.5;" dir="auto"></textarea>
         </div>
-        <button id="publish-summary-btn" class="btn btn-success w-100">
-          <i class="bi bi-broadcast me-1"></i>Publish Summary to Students
-        </button>
+        <div class="d-flex gap-2">
+          <button id="publish-summary-btn" class="btn btn-success flex-grow-1">
+            <i class="bi bi-broadcast me-1"></i>Publish Summary to Students
+          </button>
+          <button type="button" id="delete-draft-summary-btn" class="btn btn-outline-danger">
+            <i class="bi bi-trash me-1"></i>Delete
+          </button>
+        </div>
+      </div>
+      <div id="summary-published-view" class="d-none border-top pt-3 mt-2">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="badge bg-success-subtle text-success border border-success-subtle">Published to Students</span>
+          <div class="d-flex gap-2">
+            <button type="button" id="edit-published-summary-btn" class="btn btn-sm btn-outline-primary">
+              <i class="bi bi-pencil-square me-1"></i>Edit
+            </button>
+            <button type="button" id="delete-published-summary-btn" class="btn btn-sm btn-outline-danger">
+              <i class="bi bi-trash me-1"></i>Delete
+            </button>
+          </div>
+        </div>
+        <div id="summary-published-content"></div>
       </div>
     </div>
   </div>
@@ -234,6 +254,7 @@
 <script>
 const CODE = "{{ session.session_code }}";
 let loadedSummaryDraft = false;
+let lastAttendanceRowsJson = "";
 
 document.getElementById("copy-student-url-btn")?.addEventListener("click", async () => {
   const fullUrl = `${window.location.origin}/s/${CODE}/`;
@@ -252,22 +273,53 @@ function makePill(text, tone) {
   return sp;
 }
 
+async function showAttendanceActionError(res) {
+  const msgEl = document.getElementById("att-action-msg");
+  if (!msgEl) return;
+  let detail = `Action failed (HTTP ${res.status}).`;
+  try {
+    const errData = await res.json();
+    if (errData && errData.detail) detail = errData.detail;
+  } catch (e) {}
+  msgEl.className = "small mb-2 text-danger fw-semibold";
+  msgEl.textContent = detail;
+}
+
+function clearAttendanceActionMsg() {
+  const msgEl = document.getElementById("att-action-msg");
+  if (!msgEl) return;
+  msgEl.className = "small mb-2";
+  msgEl.textContent = "";
+}
+
 async function moderateAttendance(recordId, action, statusVal = "", addRoster = false) {
-  await fetch(`/api/v1/attendance/${recordId}/moderate/`, {
+  const res = await fetch(`/api/v1/attendance/${recordId}/moderate/`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, status: statusVal, add_to_roster: addRoster }),
   });
-  refreshLecturer();
+  if (!res.ok) {
+    await showAttendanceActionError(res);
+    return;
+  }
+  clearAttendanceActionMsg();
+  lastAttendanceRowsJson = "";
+  await refreshLecturer();
 }
 
 async function manualAttendance(sid, name, statusVal) {
-  await fetch(`/api/v1/sessions/${CODE}/attendance/manual/`, {
+  const res = await fetch(`/api/v1/sessions/${CODE}/attendance/manual/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ student_id: sid, student_name: name, status: statusVal }),
   });
-  refreshLecturer();
+  if (!res.ok) {
+    await showAttendanceActionError(res);
+    return;
+  }
+  clearAttendanceActionMsg();
+  lastAttendanceRowsJson = "";
+  await refreshLecturer();
 }
 
 async function moderateComment(id, action) {
@@ -296,62 +348,66 @@ async function refreshLecturer() {
   modeBadge.className = data.qa_mode === "LIVE" ? "badge-live" : "badge-offline";
 
   // Attendance rows
-  const tbody = document.getElementById("att-tbody");
-  const frag = document.createDocumentFragment();
-  (data.attendance_rows || []).forEach(r => {
-    const tr = document.createElement("tr");
-    const tdId = document.createElement("td"); tdId.className = "font-mono small"; tdId.textContent = r.student_id;
-    const tdName = document.createElement("td"); tdName.dir = "auto"; tdName.className = "fw-medium"; tdName.textContent = r.student_name;
-    const tdStatus = document.createElement("td");
-    const sTone = r.status === "PRESENT" ? "success" : (r.status === "LATE" ? "warning" : "neutral");
-    tdStatus.appendChild(makePill(r.status, sTone));
-    const tdApp = document.createElement("td");
-    const aTone = r.approval_status === "APPROVED" ? "success" : (r.approval_status === "PENDING" ? "warning" : "danger");
-    tdApp.appendChild(makePill(r.not_on_roster ? `${r.approval_status} · Off Roster` : r.approval_status, aTone));
-    const tdAct = document.createElement("td");
-    tdAct.className = "text-nowrap";
-    const actWrap = document.createElement("div");
-    actWrap.className = "d-flex flex-wrap gap-1 align-items-center";
+  const nextAttJson = JSON.stringify(data.attendance_rows || []);
+  if (nextAttJson !== lastAttendanceRowsJson) {
+    lastAttendanceRowsJson = nextAttJson;
+    const tbody = document.getElementById("att-tbody");
+    const frag = document.createDocumentFragment();
+    (data.attendance_rows || []).forEach(r => {
+      const tr = document.createElement("tr");
+      const tdId = document.createElement("td"); tdId.className = "font-mono small"; tdId.textContent = r.student_id;
+      const tdName = document.createElement("td"); tdName.dir = "auto"; tdName.className = "fw-medium"; tdName.textContent = r.student_name;
+      const tdStatus = document.createElement("td");
+      const sTone = r.status === "PRESENT" ? "success" : (r.status === "LATE" ? "warning" : "neutral");
+      tdStatus.appendChild(makePill(r.status, sTone));
+      const tdApp = document.createElement("td");
+      const aTone = r.approval_status === "APPROVED" ? "success" : (r.approval_status === "PENDING" ? "warning" : "danger");
+      tdApp.appendChild(makePill(r.not_on_roster ? `${r.approval_status} · Off Roster` : r.approval_status, aTone));
+      const tdAct = document.createElement("td");
+      tdAct.className = "text-nowrap";
+      const actWrap = document.createElement("div");
+      actWrap.className = "d-flex flex-wrap gap-1 align-items-center";
 
-    if (r.record_id && r.approval_status === "PENDING") {
-      const bApp = document.createElement("button");
-      bApp.type = "button";
-      bApp.className = "btn btn-success btn-sm py-0 px-2";
-      bApp.textContent = "Approve";
-      bApp.onclick = () => moderateAttendance(r.record_id, "approve", "", true);
-      const bRej = document.createElement("button");
-      bRej.type = "button";
-      bRej.className = "btn btn-sm btn-outline-danger py-0 px-2";
-      bRej.textContent = "Reject";
-      bRej.onclick = () => moderateAttendance(r.record_id, "reject");
-      actWrap.append(bApp, bRej);
-    }
+      if (r.record_id && r.approval_status === "PENDING") {
+        const bApp = document.createElement("button");
+        bApp.type = "button";
+        bApp.className = "btn btn-success btn-sm py-0 px-2";
+        bApp.textContent = "Approve";
+        bApp.onclick = () => moderateAttendance(r.record_id, "approve", "", true);
+        const bRej = document.createElement("button");
+        bRej.type = "button";
+        bRej.className = "btn btn-sm btn-outline-danger py-0 px-2";
+        bRej.textContent = "Reject";
+        bRej.onclick = () => moderateAttendance(r.record_id, "reject");
+        actWrap.append(bApp, bRej);
+      }
 
-    const statusGroup = document.createElement("div");
-    statusGroup.className = "btn-group btn-group-sm";
-    statusGroup.setAttribute("role", "group");
-    statusGroup.setAttribute("aria-label", "Mark attendance status");
-    [
-      { val: "PRESENT", label: "Present", activeCls: "btn-success" },
-      { val: "LATE", label: "Late", activeCls: "btn-warning" },
-      { val: "ABSENT", label: "Absent", activeCls: "btn-secondary" },
-    ].forEach(opt => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      const isCurrent = r.status === opt.val;
-      btn.className = `btn py-0 px-2 ${isCurrent ? opt.activeCls : "btn-outline-secondary"}`;
-      btn.textContent = opt.label;
-      btn.title = `Mark ${opt.label}`;
-      btn.disabled = isCurrent;
-      btn.onclick = () => manualAttendance(r.student_id, r.student_name, opt.val);
-      statusGroup.appendChild(btn);
+      const statusGroup = document.createElement("div");
+      statusGroup.className = "btn-group btn-group-sm";
+      statusGroup.setAttribute("role", "group");
+      statusGroup.setAttribute("aria-label", "Mark attendance status");
+      [
+        { val: "PRESENT", label: "Present", activeCls: "btn-success" },
+        { val: "LATE", label: "Late", activeCls: "btn-warning" },
+        { val: "ABSENT", label: "Absent", activeCls: "btn-secondary" },
+      ].forEach(opt => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const isCurrent = r.status === opt.val;
+        btn.className = `btn py-0 px-2 ${isCurrent ? opt.activeCls : "btn-outline-secondary"}`;
+        btn.textContent = opt.label;
+        btn.title = `Mark ${opt.label}`;
+        btn.disabled = isCurrent;
+        btn.onclick = () => manualAttendance(r.student_id, r.student_name, opt.val);
+        statusGroup.appendChild(btn);
+      });
+      actWrap.appendChild(statusGroup);
+      tdAct.appendChild(actWrap);
+      tr.append(tdId, tdName, tdStatus, tdApp, tdAct);
+      frag.appendChild(tr);
     });
-    actWrap.appendChild(statusGroup);
-    tdAct.appendChild(actWrap);
-    tr.append(tdId, tdName, tdStatus, tdApp, tdAct);
-    frag.appendChild(tr);
-  });
-  tbody.replaceChildren(frag);
+    tbody.replaceChildren(frag);
+  }
 
   // Prepared polls (pre-class queue)
   const prepBox = document.getElementById("lec-prepared-polls");
@@ -463,6 +519,19 @@ async function refreshLecturer() {
     const authorSpan = document.createElement("span");
     authorSpan.textContent = `[${c.category}] ${c.author_display}`;
     metaLeft.appendChild(authorSpan);
+    const subMode = c.submitted_session_mode || c.session_mode || "LIVE";
+    metaLeft.appendChild(
+      makePill(
+        subMode === "LIVE" ? "● Live" : "○ Offline",
+        subMode === "LIVE" ? "success" : "warning"
+      )
+    );
+    if (c.submitted_at_display) {
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "text-muted font-mono small ms-1";
+      timeSpan.textContent = `🕒 ${c.submitted_at_display}`;
+      metaLeft.appendChild(timeSpan);
+    }
     if (c.is_pinned) {
       metaLeft.appendChild(makePill("📌 Pinned", "indigo"));
     }
@@ -510,19 +579,163 @@ async function refreshLecturer() {
   });
   qaBox.replaceChildren(qFrag);
 
-  if (data.draft_summary && !loadedSummaryDraft) {
+  if (!loadedSummaryDraft && (data.published_summary || data.draft_summary)) {
     loadedSummaryDraft = true;
-    populateSummaryEditor(data.draft_summary);
+    if (data.summary_status === "PUBLISHED" && data.published_summary) {
+      showPublishedSummaryView(data.published_summary);
+    } else if (data.draft_summary) {
+      populateSummaryEditor(data.draft_summary);
+    }
   }
 }
 
+let currentPublishedSummary = null;
+const SUMMARY_TEXTAREA_IDS = ["summary-transcript", "edit-exec", "edit-concepts", "edit-timeline", "edit-actions"];
+const SUMMARY_BULLET_IDS = ["edit-concepts", "edit-timeline", "edit-actions"];
+
+function autoResizeSummaryTextarea(el) {
+  if (!el) return;
+  el.style.height = "auto";
+  el.style.height = Math.max(el.scrollHeight, 56) + "px";
+}
+
+function autoResizeAllSummaryTextareas() {
+  SUMMARY_TEXTAREA_IDS.forEach(id => autoResizeSummaryTextarea(document.getElementById(id)));
+}
+
+function formatBulletLines(items) {
+  return (items || [])
+    .map(item => String(item || "").trim())
+    .filter(Boolean)
+    .map(item => `• ${item.replace(/^[•\-*]\s*/, "")}`)
+    .join("\n\n");
+}
+
+function parseBulletLines(rawText) {
+  return String(rawText || "")
+    .split("\n")
+    .map(line => line.trim().replace(/^[•\-*]\s*/, "").trim())
+    .filter(Boolean);
+}
+
+SUMMARY_TEXTAREA_IDS.forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener("input", () => autoResizeSummaryTextarea(el));
+    autoResizeSummaryTextarea(el);
+  }
+});
+
+SUMMARY_BULLET_IDS.forEach(id => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const val = el.value;
+      el.value = val.slice(0, start) + "\n• " + val.slice(end);
+      el.selectionStart = el.selectionEnd = start + 3;
+      autoResizeSummaryTextarea(el);
+    }
+  });
+});
+
+window.addEventListener("resize", autoResizeAllSummaryTextareas);
+
+function renderPublishedSummaryContent(summary) {
+  const container = document.getElementById("summary-published-content");
+  if (!container) return;
+  if (!summary) {
+    container.replaceChildren();
+    return;
+  }
+  const wrap = document.createElement("div");
+  const h1 = document.createElement("h3");
+  h1.className = "h5 fw-bold";
+  h1.textContent = "Executive Summary";
+  const p1 = document.createElement("p");
+  p1.dir = "auto";
+  p1.style.whiteSpace = "pre-line";
+  p1.textContent = summary.executive_summary || "";
+  wrap.append(h1, p1);
+  [
+    ["Key Technical Concepts", summary.key_concepts],
+    ["Topic Timeline", summary.topic_timeline],
+    ["Next-Class Action Items", summary.action_items],
+  ].forEach(([title, arr]) => {
+    const h = document.createElement("h4");
+    h.className = "h6 fw-bold mt-3";
+    h.textContent = title;
+    const ul = document.createElement("ul");
+    (arr || []).forEach(item => {
+      const li = document.createElement("li");
+      li.dir = "auto";
+      li.textContent = item;
+      ul.appendChild(li);
+    });
+    wrap.append(h, ul);
+  });
+  container.replaceChildren(wrap);
+}
+
+function showPublishedSummaryView(summary) {
+  currentPublishedSummary = summary;
+  renderPublishedSummaryContent(summary);
+  document.getElementById("summary-editor").classList.add("d-none");
+  document.getElementById("summary-published-view").classList.remove("d-none");
+}
+
 function populateSummaryEditor(draft) {
+  document.getElementById("summary-published-view").classList.add("d-none");
   document.getElementById("summary-editor").classList.remove("d-none");
   document.getElementById("edit-exec").value = draft.executive_summary || "";
-  document.getElementById("edit-concepts").value = (draft.key_concepts || []).join("\n");
-  document.getElementById("edit-timeline").value = (draft.topic_timeline || []).join("\n");
-  document.getElementById("edit-actions").value = (draft.action_items || []).join("\n");
+  document.getElementById("edit-concepts").value = formatBulletLines(draft.key_concepts);
+  document.getElementById("edit-timeline").value = formatBulletLines(draft.topic_timeline);
+  document.getElementById("edit-actions").value = formatBulletLines(draft.action_items);
+  autoResizeAllSummaryTextareas();
+  requestAnimationFrame(autoResizeAllSummaryTextareas);
 }
+
+document.getElementById("edit-published-summary-btn").addEventListener("click", () => {
+  if (currentPublishedSummary) {
+    populateSummaryEditor(currentPublishedSummary);
+  }
+});
+
+async function deleteSessionSummary() {
+  const msg = document.getElementById("summary-status-msg");
+  const res = await fetch(`/api/v1/sessions/${CODE}/summary/delete/`, { method: "POST" });
+  msg.className = res.ok ? "small mb-2 text-success fw-bold" : "small mb-2 text-danger";
+  if (res.ok) {
+    currentPublishedSummary = null;
+    loadedSummaryDraft = true;
+    ["edit-exec", "edit-concepts", "edit-timeline", "edit-actions", "summary-transcript"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.value = "";
+        autoResizeSummaryTextarea(el);
+      }
+    });
+    const fileEl = document.getElementById("summary-file");
+    if (fileEl) {
+      fileEl.value = "";
+    }
+    const publishedContent = document.getElementById("summary-published-content");
+    if (publishedContent) {
+      publishedContent.replaceChildren();
+    }
+    document.getElementById("summary-editor").classList.add("d-none");
+    document.getElementById("summary-published-view").classList.add("d-none");
+    msg.textContent = "Summary deleted.";
+  } else {
+    msg.textContent = "Delete failed.";
+  }
+}
+
+document.getElementById("delete-draft-summary-btn").addEventListener("click", deleteSessionSummary);
+document.getElementById("delete-published-summary-btn").addEventListener("click", deleteSessionSummary);
 
 document.getElementById("photo-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -667,9 +880,9 @@ document.getElementById("summary-gen-form").addEventListener("submit", async (e)
 document.getElementById("publish-summary-btn").addEventListener("click", async () => {
   const payload = {
     executive_summary: document.getElementById("edit-exec").value.trim(),
-    key_concepts: document.getElementById("edit-concepts").value.split("\n").map(s => s.trim()).filter(Boolean),
-    topic_timeline: document.getElementById("edit-timeline").value.split("\n").map(s => s.trim()).filter(Boolean),
-    action_items: document.getElementById("edit-actions").value.split("\n").map(s => s.trim()).filter(Boolean),
+    key_concepts: parseBulletLines(document.getElementById("edit-concepts").value),
+    topic_timeline: parseBulletLines(document.getElementById("edit-timeline").value),
+    action_items: parseBulletLines(document.getElementById("edit-actions").value),
   };
   const res = await fetch(`/api/v1/sessions/${CODE}/summary/publish/`, {
     method: "POST",
@@ -678,7 +891,22 @@ document.getElementById("publish-summary-btn").addEventListener("click", async (
   });
   const msg = document.getElementById("summary-status-msg");
   msg.className = res.ok ? "small mb-2 text-success fw-bold" : "small mb-2 text-danger";
-  msg.textContent = res.ok ? "Published to student portal!" : "Publish failed.";
+  if (res.ok) {
+    const data = await res.json();
+    const transcriptEl = document.getElementById("summary-transcript");
+    if (transcriptEl) {
+      transcriptEl.value = "";
+      autoResizeSummaryTextarea(transcriptEl);
+    }
+    const fileEl = document.getElementById("summary-file");
+    if (fileEl) {
+      fileEl.value = "";
+    }
+    showPublishedSummaryView(data.video_summary_published || payload);
+    msg.textContent = "Published to student portal!";
+  } else {
+    msg.textContent = "Publish failed.";
+  }
 });
 
 document.getElementById("att-search").addEventListener("input", refreshLecturer);

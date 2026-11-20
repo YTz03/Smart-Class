@@ -240,9 +240,11 @@ class Comment(models.Model):
     body = models.TextField()
     is_anonymous_to_peers = models.BooleanField(default=False)
     is_pinned = models.BooleanField(default=False)
+    pinned_at = models.DateTimeField(null=True, blank=True)
     is_resolved = models.BooleanField(default=False)
     is_hidden = models.BooleanField(default=False)
     upvotes = models.PositiveIntegerField(default=0)
+    submitted_during_live = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -287,6 +289,22 @@ class CommentReply(models.Model):
         if self.is_anonymous_to_peers:
             return "Anonymous Peer"
         return self.author_name
+
+
+class CommentUpvote(models.Model):
+    comment = models.ForeignKey(
+        Comment, on_delete=models.CASCADE, related_name="upvote_records"
+    )
+    student_id = models.CharField(max_length=32)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["comment", "student_id"],
+                name="unique_comment_student_upvote",
+            )
+        ]
 
 
 class Poll(models.Model):

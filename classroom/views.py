@@ -1,12 +1,15 @@
 import json
 import secrets
+from urllib.parse import quote, unquote
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.signing import BadSignature
 from django.db import connection
 from django.db.models import Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -33,6 +36,7 @@ from classroom.services import (
     RosterService,
     SmartClassError,
     SpreadsheetExportService,
+    StudentIdentityValidator,
     ValidationProblemError,
 )
 
@@ -70,6 +74,184 @@ def _get_session_or_404(code: str) -> LectureSession:
 
 def _handle_api_error(exc: SmartClassError, request) -> JsonResponse:
     return ProblemDetailsErrorHandler.to_response(exc, request=request)
+
+
+STUDENT_COOKIE_NAME = "smartclass_student_id"
+STUDENT_NAME_COOKIE_NAME = "smartclass_student_name"
+
+
+def _set_student_cookie(
+    response: HttpResponse, student_id: str, student_name: str | None = None
+) -> None:
+    sid = str(student_id or "").strip()
+    if sid:
+        response.set_signed_cookie(
+            STUDENT_COOKIE_NAME,
+            sid,
+            httponly=True,
+            samesite="Lax",
+            max_age=86400 * 30,
+        )
+    if student_name is not None:
+        sname = str(student_name).strip()
+        if sname:
+            response.set_signed_cookie(
+                STUDENT_NAME_COOKIE_NAME,
+                quote(sname, safe=""),
+                httponly=True,
+                samesite="Lax",
+                max_age=86400 * 30,
+            )
+        else:
+            response.delete_cookie(STUDENT_NAME_COOKIE_NAME)
+
+
+def _clear_student_cookies(response: HttpResponse) -> None:
+    response.delete_cookie(STUDENT_COOKIE_NAME)
+    response.delete_cookie(STUDENT_NAME_COOKIE_NAME)
+
+
+def _get_saved_student_identity(request) -> tuple[str, str]:
+    try:
+        sid = str(request.get_signed_cookie(STUDENT_COOKIE_NAME, default="")).strip()
+    except BadSignature:
+        sid = ""
+    try:
+        raw_name = str(
+            request.get_signed_cookie(STUDENT_NAME_COOKIE_NAME, default="")
+        ).strip()
+        sname = unquote(raw_name).strip() if raw_name else ""
+    except BadSignature:
+        sname = ""
+    return sid, sname
+
+
+def _get_student_id_from_request(request, data: dict | None = None) -> str:
+    if data and isinstance(data, dict) and "student_id" in data:
+        return str(data.get("student_id") or "").strip()
+    if "student_id" in request.GET:
+        return str(request.GET.get("student_id") or "").strip()
+    if "student_id" in request.POST:
+        return str(request.POST.get("student_id") or "").strip()
+    try:
+        return str(request.get_signed_cookie(STUDENT_COOKIE_NAME, default="")).strip()
+    except BadSignature:
+        return ""
+
+
+def _is_course_lecturer(request, course: Course) -> bool:
+    return bool(
+        request.user.is_authenticated and course.lecturer_id == request.user.id
+    )
+
+
+def _student_session_access_details(
+    session: LectureSession, student_id: str
+) -> tuple[bool, str, str]:
+    sid = StudentIdentityValidator.normalize_id_for_lookup(student_id)
+    if not sid:
+        return (
+            False,
+            "UNIDENTIFIED",
+            "Enter your Student ID above or complete check-in to access class features.",
+        )
+
+    record = AttendanceRecord.objects.filter(session=session, student_id=sid).first()
+    if record is not None:
+        if record.approval_status == AttendanceRecord.ApprovalStatus.REJECTED:
+            return (
+                False,
+                "REJECTED",
+                "Your check-in for this session was rejected by the lecturer.",
+            )
+        if record.approval_status == AttendanceRecord.ApprovalStatus.APPROVED:
+            return (True, "APPROVED", "Access granted.")
+
+    if CourseRosterEntry.objects.filter(course=session.course, student_id=sid).exists():
+        return (True, "ROSTER", "Access granted via course roster.")
+
+    if (
+        record is not None
+        and record.approval_status == AttendanceRecord.ApprovalStatus.PENDING
+    ):
+        return (
+            False,
+            "PENDING",
+            "Check-in recorded and awaiting lecturer approval. Q&A, Polls, Summary, and Homework unlock once approved.",
+        )
+
+    return (
+        False,
+        "NOT_ENROLLED",
+        "Student ID not found on the course roster. Complete Check-In below to request lecturer approval.",
+    )
+
+
+def _student_course_access_details(
+    course: Course, student_id: str
+) -> tuple[bool, str, str]:
+    sid = StudentIdentityValidator.normalize_id_for_lookup(student_id)
+    if not sid:
+        return (
+            False,
+            "UNIDENTIFIED",
+            "Enter your Student ID to verify enrollment or session approval for this course.",
+        )
+
+    if CourseRosterEntry.objects.filter(course=course, student_id=sid).exists():
+        return (True, "ROSTER", "Access granted via course roster.")
+
+    course_records = AttendanceRecord.objects.filter(
+        session__course=course, student_id=sid
+    )
+    if course_records.filter(
+        approval_status=AttendanceRecord.ApprovalStatus.APPROVED
+    ).exists():
+        return (True, "APPROVED", "Access granted via lecturer approval.")
+
+    if course_records.filter(
+        approval_status=AttendanceRecord.ApprovalStatus.PENDING
+    ).exists():
+        return (
+            False,
+            "PENDING",
+            "Your attendance check-in is still pending lecturer approval for this course.",
+        )
+
+    if course_records.filter(
+        approval_status=AttendanceRecord.ApprovalStatus.REJECTED
+    ).exists():
+        return (
+            False,
+            "REJECTED",
+            "Your attendance request for this course was rejected by the lecturer.",
+        )
+
+    return (
+        False,
+        "NOT_ENROLLED",
+        "Student ID is not on the course roster and has not been approved in any session.",
+    )
+
+
+def _require_session_student_access(
+    request, session: LectureSession, student_id: str, *, allow_lecturer: bool = False
+) -> None:
+    if allow_lecturer and _is_course_lecturer(request, session.course):
+        return
+    allowed, _, message = _student_session_access_details(session, student_id)
+    if not allowed:
+        raise ForbiddenProblemError(message)
+
+
+def _require_course_student_access(
+    request, course: Course, student_id: str, *, allow_lecturer: bool = False
+) -> None:
+    if allow_lecturer and _is_course_lecturer(request, course):
+        return
+    allowed, _, message = _student_course_access_details(course, student_id)
+    if not allowed:
+        raise ForbiddenProblemError(message)
 
 
 def _build_attendance_rows_json(session: LectureSession, search_q: str = "", status_filter: str = "all") -> list[dict]:
@@ -339,7 +521,20 @@ def update_homework_attachment_view(request, hw_id: int):
 
 @require_GET
 def homework_attachment_view(request, hw_id: int):
-    hw = get_object_or_404(HomeworkAssignment, pk=hw_id)
+    hw = get_object_or_404(
+        HomeworkAssignment.objects.select_related("course"), pk=hw_id
+    )
+    portal_mode = request.GET.get("portal", "").strip().lower()
+    is_lecturer = (
+        portal_mode != "student"
+        and "student_id" not in request.GET
+        and _is_course_lecturer(request, hw.course)
+    )
+    if not is_lecturer:
+        sid = _get_student_id_from_request(request)
+        allowed, _, message = _student_course_access_details(hw.course, sid)
+        if not allowed:
+            return _handle_api_error(ForbiddenProblemError(message), request)
     if not hw.has_attachment:
         raise Http404("This assignment has no attached document.")
     force_download = request.GET.get("download") == "1"
@@ -352,6 +547,7 @@ def homework_attachment_view(request, hw_id: int):
         hw.attachment_name, as_attachment=as_attachment
     )
     resp["X-Content-Type-Options"] = "nosniff"
+    resp["Cache-Control"] = "private, no-store"
     return resp
 
 
@@ -442,13 +638,14 @@ def lecturer_homework_view(request, hw_id: int):
 # ---------------------------------------------------------------------------
 
 
+@never_cache
 def student_portal_view(request, code: str):
     session = get_object_or_404(
         LectureSession.objects.select_related("course"),
         session_code=code.strip().upper(),
     )
     token = request.GET.get("t", "").strip()
-    assignments = session.course.assignments.all()
+    saved_sid, saved_sname = _get_saved_student_identity(request)
     return render(
         request,
         "classroom/student_portal.html",
@@ -456,20 +653,85 @@ def student_portal_view(request, code: str):
             "session": session,
             "course": session.course,
             "prefill_token": token,
-            "assignments": assignments,
+            "saved_student_id": saved_sid,
+            "saved_student_name": saved_sname,
         },
     )
 
 
+@never_cache
+@require_http_methods(["GET", "POST"])
 def student_homework_view(request, hw_id: int):
     hw = get_object_or_404(
         HomeworkAssignment.objects.select_related("course"),
         pk=hw_id,
     )
+    is_lecturer_preview = (
+        request.GET.get("preview", "").strip().lower() == "lecturer"
+        and _is_course_lecturer(request, hw.course)
+    )
+    gate_error = ""
+    access_status = "UNIDENTIFIED"
+    entered_student_id = ""
+
+    if request.method == "POST":
+        entered_student_id = request.POST.get("student_id", "").strip()
+        try:
+            normalized_id = StudentIdentityValidator.validate_israeli_id(
+                entered_student_id
+            )
+            allowed, access_status, access_message = _student_course_access_details(
+                hw.course, normalized_id
+            )
+            if is_lecturer_preview or allowed:
+                resp = redirect("student_homework", hw_id=hw.id)
+                _set_student_cookie(resp, normalized_id)
+                return resp
+            gate_error = access_message
+        except ValidationProblemError as exc:
+            gate_error = exc.detail
+            access_status = "INVALID_ID"
+        resp = render(
+            request,
+            "classroom/student_homework.html",
+            {
+                "assignment": hw,
+                "course": hw.course,
+                "has_access": False,
+                "gate_error": gate_error,
+                "access_status": access_status,
+                "entered_student_id": entered_student_id,
+                "is_lecturer_preview": False,
+            },
+        )
+        _clear_student_cookies(resp)
+        return resp
+
+    sid = _get_student_id_from_request(request)
+    if is_lecturer_preview:
+        has_access = True
+        access_status = "LECTURER"
+    else:
+        has_access, access_status, gate_message = _student_course_access_details(
+            hw.course, sid
+        )
+        if sid and not has_access:
+            gate_error = gate_message
+            entered_student_id = sid
+
     return render(
         request,
         "classroom/student_homework.html",
-        {"assignment": hw, "course": hw.course},
+        {
+            "assignment": hw,
+            "course": hw.course,
+            "has_access": has_access,
+            "gate_error": gate_error,
+            "access_status": access_status,
+            "entered_student_id": entered_student_id,
+            "is_lecturer_preview": is_lecturer_preview,
+            "verified_student_id": sid if (has_access and not is_lecturer_preview) else "",
+        },
     )
 
 
@@ -574,27 +836,27 @@ def api_clear_roster(request, course_id: int):
         return _handle_api_error(exc, request)
 
 
+@never_cache
 @require_GET
 def api_live_state(request, code: str):
     try:
         session = _get_session_or_404(code)
+        portal_mode = request.GET.get("portal", "").strip().lower()
         is_lecturer = (
-            request.user.is_authenticated
-            and session.course.lecturer_id == request.user.id
+            portal_mode != "student"
+            and "student_id" not in request.GET
+            and _is_course_lecturer(request, session.course)
         )
-        student_id = request.GET.get("student_id", "").strip()
+        student_id = StudentIdentityValidator.normalize_id_for_lookup(
+            _get_student_id_from_request(request)
+        )
         search_q = request.GET.get("q", "")
         status_filter = request.GET.get("filter", "all")
 
-        base_url = request.build_absolute_uri("/").rstrip("/")
-        token, pin = AttendanceTokenService.generate_token_and_pin(session)
-        active_poll = session.polls.filter(is_active=True).first()
-        poll_history = [
-            ClassroomInteractionService.serialize_poll(
-                p, viewer_is_lecturer=is_lecturer, student_id=student_id
-            )
-            for p in session.polls.filter(is_active=False, closed_at__isnull=False)[:10]
-        ]
+        access_allowed, access_status, access_message = _student_session_access_details(
+            session, student_id
+        )
+        can_view_content = is_lecturer or access_allowed
 
         payload = {
             "session_code": session.session_code,
@@ -604,16 +866,27 @@ def api_live_state(request, code: str):
             "status": session.status,
             "qa_mode": "LIVE" if session.is_active() else "OFFLINE",
             "seconds_remaining": AttendanceTokenService.seconds_remaining(),
-            "checked_in_count": session.checked_in_count(),
-            "enrolled_count": session.course.roster_count(),
-            "pending_count": session.attendance_records.filter(
-                approval_status=AttendanceRecord.ApprovalStatus.PENDING
-            ).count(),
-            "photo_headcount": session.effective_headcount(),
-            "photo_headcount_raw": session.photo_headcount,
-            "photo_headcount_adjusted": session.photo_headcount_adjusted,
-            "qr_vs_photo_gap": session.qr_vs_photo_gap(),
-            "active_poll": (
+            "student_access": {
+                "allowed": bool(can_view_content),
+                "status": "LECTURER" if is_lecturer else access_status,
+                "student_id": student_id,
+                "message": "Lecturer view." if is_lecturer else access_message,
+            },
+            "active_poll": None,
+            "poll_history": [],
+            "comments": [],
+            "summary_status": (
+                session.summary_status
+                if can_view_content
+                else LectureSession.SummaryStatus.NONE
+            ),
+            "published_summary": None,
+            "assignments": [],
+        }
+
+        if can_view_content:
+            active_poll = session.polls.filter(is_active=True).first()
+            payload["active_poll"] = (
                 ClassroomInteractionService.serialize_poll(
                     active_poll,
                     viewer_is_lecturer=is_lecturer,
@@ -621,20 +894,49 @@ def api_live_state(request, code: str):
                 )
                 if active_poll
                 else None
-            ),
-            "poll_history": poll_history,
-            "comments": ClassroomInteractionService.serialize_comments(
-                session, viewer_is_lecturer=is_lecturer
-            ),
-            "summary_status": session.summary_status,
-            "published_summary": (
+            )
+            payload["poll_history"] = [
+                ClassroomInteractionService.serialize_poll(
+                    p, viewer_is_lecturer=is_lecturer, student_id=student_id
+                )
+                for p in session.polls.filter(
+                    is_active=False, closed_at__isnull=False
+                )[:10]
+            ]
+            payload["comments"] = ClassroomInteractionService.serialize_comments(
+                session, viewer_is_lecturer=is_lecturer, student_id=student_id
+            )
+            payload["published_summary"] = (
                 session.video_summary_published
                 if session.summary_status == LectureSession.SummaryStatus.PUBLISHED
                 else None
-            ),
-        }
+            )
+            payload["assignments"] = [
+                {
+                    "id": hw.id,
+                    "title": hw.title,
+                    "prompt": hw.prompt,
+                    "has_attachment": hw.has_attachment,
+                    "attachment_name": hw.attachment_name,
+                    "attachment_size_display": hw.attachment_size_display,
+                    "is_pdf_attachment": hw.is_pdf_attachment,
+                    "is_slide_attachment": hw.is_slide_attachment,
+                }
+                for hw in session.course.assignments.all()
+            ]
 
         if is_lecturer:
+            base_url = request.build_absolute_uri("/").rstrip("/")
+            token, pin = AttendanceTokenService.generate_token_and_pin(session)
+            payload["checked_in_count"] = session.checked_in_count()
+            payload["enrolled_count"] = session.course.roster_count()
+            payload["pending_count"] = session.attendance_records.filter(
+                approval_status=AttendanceRecord.ApprovalStatus.PENDING
+            ).count()
+            payload["photo_headcount"] = session.effective_headcount()
+            payload["photo_headcount_raw"] = session.photo_headcount
+            payload["photo_headcount_adjusted"] = session.photo_headcount_adjusted
+            payload["qr_vs_photo_gap"] = session.qr_vs_photo_gap()
             payload["qr_svg"] = AttendanceTokenService.build_qr_svg(session, base_url)
             payload["pin"] = pin
             payload["qr_token"] = token
@@ -651,6 +953,50 @@ def api_live_state(request, code: str):
             ]
             payload["draft_summary"] = session.video_summary_draft
         return JsonResponse(payload, status=200)
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+@never_cache
+@csrf_exempt
+@require_POST
+def api_identify_student(request, code: str):
+    try:
+        session = _get_session_or_404(code)
+        data = _json_body(request)
+        raw_sid = str(data.get("student_id", "")).strip()
+        has_name_field = "student_name" in data
+        raw_name = str(data.get("student_name", "")).strip() if has_name_field else ""
+
+        if not raw_sid and not raw_name:
+            student_id = ""
+            student_name = None
+        else:
+            student_id = StudentIdentityValidator.validate_israeli_id(raw_sid)
+            student_name = (
+                StudentIdentityValidator.validate_full_name(raw_name)
+                if has_name_field
+                else None
+            )
+
+        allowed, access_status, message = _student_session_access_details(
+            session, student_id
+        )
+        resp = JsonResponse(
+            {
+                "student_id": student_id,
+                "student_name": student_name or "",
+                "allowed": allowed,
+                "status": access_status,
+                "message": message,
+            },
+            status=200,
+        )
+        if student_id:
+            _set_student_cookie(resp, student_id, student_name=student_name)
+        else:
+            _clear_student_cookies(resp)
+        return resp
     except SmartClassError as exc:
         return _handle_api_error(exc, request)
 
@@ -687,6 +1033,9 @@ def api_checkin(request, code: str):
                 "not_on_roster": record.not_on_roster,
                 "check_in_method": record.check_in_method,
                 "checked_in_at": record.checked_in_at.isoformat(),
+                "access_allowed": (
+                    record.approval_status == AttendanceRecord.ApprovalStatus.APPROVED
+                ),
             },
             status=201,
         )
@@ -697,6 +1046,10 @@ def api_checkin(request, code: str):
                 httponly=True,
                 samesite="Lax",
                 max_age=86400 * 7,
+            )
+        if record.approval_status != AttendanceRecord.ApprovalStatus.REJECTED:
+            _set_student_cookie(
+                resp, record.student_id, student_name=record.student_name
             )
         return resp
     except SmartClassError as exc:
@@ -759,6 +1112,15 @@ def api_moderate_attendance(request, record_id: int):
                 approve=(action == "approve"),
                 add_to_roster=add_to_roster,
             )
+            if record is None:
+                return JsonResponse(
+                    {
+                        "id": record_id,
+                        "deleted": True,
+                        "approval_status": "DELETED",
+                    },
+                    status=200,
+                )
         elif action == "set_status" or "status" in data:
             record = AttendanceRegistrationService.set_manual_status(
                 session=record.session,
@@ -876,17 +1238,19 @@ def api_post_comment(request, code: str):
     try:
         session = _get_session_or_404(code)
         data = _json_body(request)
+        student_id = _get_student_id_from_request(request, data)
+        _require_session_student_access(request, session, student_id)
         comment = ClassroomInteractionService.post_comment(
             session=session,
-            student_id=data.get("student_id", ""),
+            student_id=student_id,
             student_name=data.get("student_name", ""),
             category=data.get("category", Comment.Category.QUESTION),
             body=data.get("body", ""),
             is_anonymous_to_peers=bool(data.get("is_anonymous_to_peers", False)),
         )
         is_lecturer = (
-            request.user.is_authenticated
-            and session.course.lecturer_id == request.user.id
+            str(data.get("portal", "")).strip().lower() != "student"
+            and _is_course_lecturer(request, session.course)
         )
         return JsonResponse(
             {
@@ -894,7 +1258,7 @@ def api_post_comment(request, code: str):
                 "category": comment.category,
                 "body": comment.body,
                 "author_display": comment.visible_author(for_lecturer=is_lecturer),
-                "session_mode": "LIVE" if session.is_active() else "OFFLINE",
+                "session_mode": "LIVE" if comment.submitted_during_live else "OFFLINE",
                 "upvotes": comment.upvotes,
             },
             status=201,
@@ -915,14 +1279,25 @@ def api_post_reply(request, comment_id: int):
         if comment is None:
             raise NotFoundProblemError(f"Comment {comment_id} not found.")
         data = _json_body(request)
+        portal_mode = str(data.get("portal", "")).strip().lower()
+        explicit_student_reply = (
+            portal_mode == "student"
+            or "author_id" in data
+            or "student_id" in data
+        )
         is_lecturer = (
-            request.user.is_authenticated
-            and comment.session.course.lecturer_id == request.user.id
+            not explicit_student_reply
+            and _is_course_lecturer(request, comment.session.course)
         )
         role = "LECTURER" if is_lecturer else "STUDENT"
-        author_id = (
-            str(request.user.id) if is_lecturer else data.get("author_id", "")
-        )
+        if is_lecturer:
+            author_id = str(request.user.id)
+        else:
+            author_id = (
+                str(data.get("author_id", "")).strip()
+                or _get_student_id_from_request(request, data)
+            )
+            _require_session_student_access(request, comment.session, author_id)
         author_name = (
             (request.user.get_full_name() or request.user.username)
             if is_lecturer
@@ -954,8 +1329,21 @@ def api_post_reply(request, comment_id: int):
 @require_POST
 def api_upvote_comment(request, comment_id: int):
     try:
-        upvotes = ClassroomInteractionService.upvote_comment(comment_id)
-        return JsonResponse({"id": comment_id, "upvotes": upvotes}, status=200)
+        comment = (
+            Comment.objects.select_related("session", "session__course")
+            .filter(pk=comment_id)
+            .first()
+        )
+        if comment is None:
+            raise NotFoundProblemError(f"Comment {comment_id} not found.")
+        data = _json_body(request)
+        sid = _get_student_id_from_request(request, data)
+        _require_session_student_access(request, comment.session, sid)
+        upvotes = ClassroomInteractionService.upvote_comment(comment_id, sid)
+        return JsonResponse(
+            {"id": comment_id, "upvotes": upvotes, "has_upvoted": True},
+            status=200,
+        )
     except SmartClassError as exc:
         return _handle_api_error(exc, request)
 
@@ -1023,14 +1411,20 @@ def api_launch_poll(request, code: str):
 @require_POST
 def api_vote_poll(request, poll_id: int):
     try:
-        poll = Poll.objects.filter(pk=poll_id).first()
+        poll = (
+            Poll.objects.select_related("session", "session__course")
+            .filter(pk=poll_id)
+            .first()
+        )
         if poll is None:
             raise NotFoundProblemError(f"Poll {poll_id} not found.")
         data = _json_body(request)
+        sid = _get_student_id_from_request(request, data)
+        _require_session_student_access(request, poll.session, sid)
         result = ClassroomInteractionService.cast_vote(
             poll=poll,
             option_id=data.get("option_id"),
-            student_id=data.get("student_id", ""),
+            student_id=sid,
         )
         return JsonResponse(result, status=201)
     except SmartClassError as exc:
@@ -1142,13 +1536,37 @@ def api_publish_summary(request, code: str):
 
 @csrf_exempt
 @require_POST
+def api_delete_summary(request, code: str):
+    try:
+        session = _get_session_or_404(code)
+        _require_course_lecturer(request, session.course)
+        updated = GeminiAIService.delete_session_summary(session)
+        return JsonResponse(
+            {
+                "deleted": True,
+                "summary_status": updated.summary_status,
+                "video_summary_draft": None,
+                "video_summary_published": None,
+            },
+            status=200,
+        )
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+@csrf_exempt
+@require_POST
 def api_submit_homework(request, hw_id: int):
     try:
-        assignment = HomeworkAssignment.objects.filter(pk=hw_id).first()
+        assignment = (
+            HomeworkAssignment.objects.select_related("course")
+            .filter(pk=hw_id)
+            .first()
+        )
         if assignment is None:
             raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
         if request.FILES.get("file"):
-            sid = request.POST.get("student_id", "").strip()
+            sid = _get_student_id_from_request(request)
             name = request.POST.get("student_name", "").strip()
             github_url = request.POST.get("github_url", "").strip()
             code_content = request.FILES["file"].read().decode(
@@ -1156,13 +1574,14 @@ def api_submit_homework(request, hw_id: int):
             )
         else:
             data = _json_body(request)
-            sid = str(data.get("student_id", "")).strip()
+            sid = _get_student_id_from_request(request, data)
             name = str(data.get("student_name", "")).strip()
             github_url = str(data.get("github_url", "")).strip()
             code_content = str(data.get("code_content", "")).strip()
 
-        if not sid or not name:
-            raise ValidationProblemError("Both Student ID and Full Name are required.")
+        sid = StudentIdentityValidator.normalize_id_for_lookup(sid)
+        _require_course_student_access(request, assignment.course, sid)
+        sid, name = StudentIdentityValidator.validate_id_and_name(sid, name)
         if not github_url and not code_content:
             raise ValidationProblemError(
                 "Provide either a public GitHub repository URL or code/file content."
@@ -1187,7 +1606,7 @@ def api_submit_homework(request, hw_id: int):
                 "submitted_at": timezone.now(),
             },
         )
-        return JsonResponse(
+        resp = JsonResponse(
             {
                 "id": sub.id,
                 "student_id": sub.student_id,
@@ -1197,6 +1616,9 @@ def api_submit_homework(request, hw_id: int):
             },
             status=201,
         )
+        if not _is_course_lecturer(request, assignment.course):
+            _set_student_cookie(resp, sid, student_name=name)
+        return resp
     except SmartClassError as exc:
         return _handle_api_error(exc, request)
 
@@ -1241,12 +1663,18 @@ def api_analyze_homework(request, hw_id: int):
 @require_GET
 def api_my_homework_review(request, hw_id: int):
     try:
-        sid = request.GET.get("student_id", "").strip()
-        if not sid:
-            raise ValidationProblemError("Query parameter 'student_id' is required.")
-        assignment = HomeworkAssignment.objects.filter(pk=hw_id).first()
+        assignment = (
+            HomeworkAssignment.objects.select_related("course")
+            .filter(pk=hw_id)
+            .first()
+        )
         if assignment is None:
             raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
+        sid = StudentIdentityValidator.normalize_id_for_lookup(
+            _get_student_id_from_request(request)
+        )
+        _require_course_student_access(request, assignment.course, sid)
+        sid = StudentIdentityValidator.validate_israeli_id(sid)
         sub = HomeworkSubmission.objects.filter(
             assignment=assignment, student_id=sid
         ).first()
@@ -1255,7 +1683,7 @@ def api_my_homework_review(request, hw_id: int):
                 f"No homework submission found for Student ID '{sid}'."
             )
         # Strictly privacy-isolated: zero classmate names, IDs, or links
-        return JsonResponse(
+        resp = JsonResponse(
             {
                 "assignment_title": assignment.title,
                 "student_id": sub.student_id,
@@ -1268,5 +1696,8 @@ def api_my_homework_review(request, hw_id: int):
             },
             status=200,
         )
+        if not _is_course_lecturer(request, assignment.course):
+            _set_student_cookie(resp, sid, student_name=sub.student_name)
+        return resp
     except SmartClassError as exc:
         return _handle_api_error(exc, request)

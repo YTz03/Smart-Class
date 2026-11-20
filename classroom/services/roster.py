@@ -5,7 +5,12 @@ from django.db import transaction
 from django.db.models import Q
 
 from classroom.models import Course, CourseRosterEntry
-from classroom.services.errors import BadRequestProblemError, ConflictProblemError
+from classroom.services.errors import (
+    BadRequestProblemError,
+    ConflictProblemError,
+    ValidationProblemError,
+)
+from classroom.services.validators import StudentIdentityValidator
 
 ID_ALIASES = {
     "student id",
@@ -41,7 +46,7 @@ def _norm_header(value) -> str:
 class RosterService:
     @staticmethod
     def find_by_student_id(course: Course, student_id: str) -> CourseRosterEntry | None:
-        cleaned = str(student_id or "").strip()
+        cleaned = StudentIdentityValidator.normalize_id_for_lookup(student_id)
         if not cleaned:
             return None
         return CourseRosterEntry.objects.filter(
@@ -56,10 +61,7 @@ class RosterService:
         email: str = "",
         added_via: str = CourseRosterEntry.AddedVia.ROSTER_UPLOAD,
     ) -> tuple[CourseRosterEntry, bool]:
-        sid = str(student_id or "").strip()
-        name = str(full_name or "").strip()
-        if not sid or not name:
-            raise BadRequestProblemError("Both Student ID and Full Name are required.")
+        sid, name = StudentIdentityValidator.validate_id_and_name(student_id, full_name)
         entry, created = CourseRosterEntry.objects.update_or_create(
             course=course,
             student_id=sid,
@@ -139,14 +141,18 @@ class RosterService:
                 if email_col is not None and email_col < len(row)
                 else ""
             )
-            if not sid or not name:
-                invalid_rows.append(row_num)
+            try:
+                norm_sid, norm_name = StudentIdentityValidator.validate_id_and_name(
+                    sid, name
+                )
+            except ValidationProblemError as exc:
+                invalid_rows.append(f"{row_num} ({exc.detail})")
                 continue
-            parsed_entries.append((sid, name, email))
+            parsed_entries.append((norm_sid, norm_name, email))
 
         if invalid_rows:
             raise BadRequestProblemError(
-                f"Missing Student ID or Full Name on row(s): {', '.join(map(str, invalid_rows))}."
+                f"Invalid Student ID or Full Name on row(s): {'; '.join(invalid_rows)}"
             )
 
         with transaction.atomic():
@@ -195,11 +201,8 @@ class RosterService:
     def add_manual_entry(
         course: Course, student_id: str, full_name: str, email: str = ""
     ) -> CourseRosterEntry:
-        sid = str(student_id or "").strip()
-        name = str(full_name or "").strip()
+        sid, name = StudentIdentityValidator.validate_id_and_name(student_id, full_name)
         cleaned_email = str(email or "").strip()
-        if not sid or not name:
-            raise BadRequestProblemError("Both Student ID and Full Name are required.")
         if CourseRosterEntry.objects.filter(course=course, student_id=sid).exists():
             raise ConflictProblemError(
                 f"Student ID '{sid}' is already on this course roster."
@@ -216,11 +219,8 @@ class RosterService:
     def update_entry(
         entry: CourseRosterEntry, student_id: str, full_name: str, email: str = ""
     ) -> CourseRosterEntry:
-        sid = str(student_id or "").strip()
-        name = str(full_name or "").strip()
+        sid, name = StudentIdentityValidator.validate_id_and_name(student_id, full_name)
         cleaned_email = str(email or "").strip()
-        if not sid or not name:
-            raise BadRequestProblemError("Both Student ID and Full Name are required.")
         if (
             CourseRosterEntry.objects.filter(course=entry.course, student_id=sid)
             .exclude(pk=entry.pk)
