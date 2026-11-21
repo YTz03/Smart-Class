@@ -3,6 +3,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8000 \
+    GEMINI_MODEL=gemini-3.5-flash-lite \
     YOLO_MODEL_PATH=/opt/models/yolov8n.onnx
 
 WORKDIR /app
@@ -26,9 +27,8 @@ RUN mkdir -p /opt/models && printf '%s\n' \
     | python -
 
 COPY . /app/
-RUN chmod +x /app/entrypoint.sh
+RUN python manage.py collectstatic --noinput
 
 EXPOSE 8000
 
-ENTRYPOINT ["/app/entrypoint.sh"]
-CMD ["gunicorn", "smartclass.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn smartclass.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers 3 --timeout 120"]

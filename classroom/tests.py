@@ -1225,12 +1225,18 @@ def test_home_hides_live_sessions_and_joins_by_code_only():
 def test_teacher_self_registration_disabled():
     client = Client()
     assert "/accounts/register/" not in client.get("/").content.decode("utf-8")
-    assert "/accounts/register/" not in client.get("/accounts/login/").content.decode("utf-8")
+    login_html = client.get("/accounts/login/").content.decode("utf-8")
+    assert "/accounts/register/" not in login_html
+    assert "Use Demo Account" not in login_html
+    assert "fill-demo-btn" not in login_html
+    assert "smartclass2026" not in login_html
 
     before = User.objects.count()
     assert client.get("/accounts/register/").status_code == 403
     assert client.post("/accounts/register/", {"username": "rogue", "password": "Password123!"}).status_code == 403
     assert User.objects.count() == before
+    assert client.get("/admin/").status_code == 404
+    assert client.get("/management-dashboard/login/").status_code == 200
 
 
 @pytest.mark.django_db

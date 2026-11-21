@@ -30,7 +30,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    command: ["gunicorn", "smartclass.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120"]
 
 volumes:
   pgdata:
