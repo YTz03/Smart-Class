@@ -1,6 +1,7 @@
 import os
 import pathlib
 import tempfile
+import time
 from django.conf import settings
 from django.db import transaction
 from google import genai
@@ -50,18 +51,46 @@ class SessionSummaryDraftSchema(BaseModel):
 
 
 class StudentSubmissionReviewSchema(BaseModel):
-    student_id: str
-    score: int = Field(ge=0, le=100)
-    qualitative_feedback: str
-    anonymized_peer_insight: str
+    student_id: str = Field(description="Exact student_id string from the input.")
+    score: int = Field(
+        ge=0,
+        le=100,
+        description="Accurate integer grade from 0 to 100 based strictly on the rubric and submitted code/answers.",
+    )
+    qualitative_feedback: str = Field(
+        description=(
+            "Specific per-question/rubric evaluation citing what this student implemented correctly "
+            "and what mistakes/bugs exist in their submission. If a mistake they made was also made "
+            "by many/most students in the class, explicitly state that more/most students in the class "
+            "made the same mistake on that question."
+        )
+    )
+    anonymized_peer_insight: str = Field(
+        description=(
+            "Comparative class insight comparing this student's work to the whole class level: "
+            "explicitly note which questions/mistakes were shared by most or more students in the class "
+            "(e.g., 'Most students in the class made the same mistake on Question X...') and how this "
+            "submission compares overall, with ZERO classmate names, student IDs, or links."
+        )
+    )
 
 
 class HomeworkBatchReviewSchema(BaseModel):
-    cohort_summary: str
+    cohort_summary: str = Field(
+        description=(
+            "Overall class cohort summary noting class performance per question/topic and "
+            "highlighting specific questions or edge cases that most students got wrong."
+        )
+    )
     reviews: list[StudentSubmissionReviewSchema]
 
 
 class GeminiAIService:
+    FALLBACK_MODELS = (
+        "gemini-3.5-flash",
+        "gemini-3.1-flash-lite",
+    )
+
     @staticmethod
     def _get_client() -> genai.Client:
         raw_key = getattr(settings, "GEMINI_API_KEY", None)
@@ -73,6 +102,40 @@ class GeminiAIService:
                 "GEMINI_API_KEY is not configured; synthetic AI fallback is disabled."
             )
         return genai.Client(api_key=api_key)
+
+    @classmethod
+    def _generate_content_with_fallback(cls, client, contents, config):
+        primary = str(
+            getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
+            or "gemini-3.5-flash-lite"
+        ).strip()
+        candidates = list(dict.fromkeys([primary, *cls.FALLBACK_MODELS]))
+        last_exc: Exception | None = None
+        for idx, model in enumerate(candidates):
+            for attempt in range(2):
+                try:
+                    return client.models.generate_content(
+                        model=model,
+                        contents=contents,
+                        config=config,
+                    )
+                except Exception as exc:
+                    last_exc = exc
+                    msg = str(exc).lower()
+                    is_busy = (
+                        "503" in msg
+                        or "unavailable" in msg
+                        or "high demand" in msg
+                        or "429" in msg
+                    )
+                    is_missing_model = "404" in msg or "not_found" in msg
+                    if is_busy and attempt == 0:
+                        time.sleep(1.5)
+                        continue
+                    if (is_busy or is_missing_model) and idx < len(candidates) - 1:
+                        break
+                    raise
+        raise last_exc  # type: ignore[misc]
 
     @classmethod
     def generate_session_summary_draft(
@@ -155,8 +218,8 @@ class GeminiAIService:
             else:
                 contents = f"{prompt}\n\nLECTURE CONTENT:\n{text_payload}"
 
-            response = client.models.generate_content(
-                model=getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            response = cls._generate_content_with_fallback(
+                client=client,
                 contents=contents,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
@@ -272,13 +335,26 @@ class GeminiAIService:
         batch_prompt = (
             f"You are grading homework assignment '{assignment.title}' for course '{assignment.course.title}'.\n"
             f"Assignment Prompt / Rubric:\n{prompt_section}\n\n"
-            "Evaluate ALL cohort submissions comparatively.\n"
+            "Carefully inspect every student's submitted work requirement-by-requirement against the rubric/assignment instructions, "
+            "and compare ALL submissions across the entire class cohort.\n"
             "Rules:\n"
-            "1. Assign each student_id an integer score strictly from 0 to 100.\n"
-            "2. Write a focused qualitative_feedback paragraph (strengths, gaps, concrete suggestions).\n"
-            "3. Write anonymized_peer_insight describing relative class patterns/standing WITHOUT mentioning any classmate names, student IDs, or links.\n"
-            "4. If a submission has a REPOSITORY FETCH ERROR, assign score 0 and note the inaccessible repo clearly.\n"
-            "5. Return strictly valid JSON matching this exact structure:\n"
+            "1. If the lecturer provided only the student-facing assignment instructions/PDF without explicit point weights or grading instructions, "
+            "FIRST derive a clear, structured 100-point grading rubric from the assignment's stated problem definition, algorithm steps, edge cases, "
+            "performance/design requirements, and To-Do deliverables, and apply that exact same rubric to grade every student.\n"
+            "2. Grade strictly and consistently against what each student actually submitted: assign each student_id "
+            "an integer score from 0 to 100. Award consistent partial credit across students—if two students have the same "
+            "functional implementation and make the same mistake/omission on a part, they MUST receive the exact same points on that part.\n"
+            "3. Count across all submitted students how many students actually made each mistake:\n"
+            "   - ONLY state that more/most students in the class made the same mistake when 2 or more submissions in this batch actually made that mistake.\n"
+            "   - If a student made a mistake on a part that the other student(s) solved correctly, clearly state it as an individual mistake/gap rather than claiming classmates made it.\n"
+            "4. Write a detailed qualitative_feedback paragraph referencing each rubric criterion/question and what the student got right or wrong, "
+            "explicitly noting any mistake they made that most/more students in the class also made.\n"
+            "5. Write anonymized_peer_insight comparing this student accurately to the actual class average (explicitly state whether "
+            "their score is above, around, or below the batch average) and calling out shared class-wide mistakes vs. individual strengths/gaps, "
+            "with ZERO classmate names, student IDs, or repository URLs.\n"
+            "6. Summarize overall class performance and common shared mistakes per part in cohort_summary.\n"
+            "7. If a submission has a REPOSITORY FETCH ERROR, assign score 0 and note the inaccessible repo clearly.\n"
+            "8. Return strictly valid JSON matching this exact structure:\n"
             '{"cohort_summary": "overall class performance summary string", '
             '"reviews": [{"student_id": "exact student_id string", "score": 90, '
             '"qualitative_feedback": "feedback paragraph", '
@@ -311,11 +387,12 @@ class GeminiAIService:
                     )
                     contents = [uploaded_pdf, batch_prompt]
 
-            response = client.models.generate_content(
-                model=getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            response = cls._generate_content_with_fallback(
+                client=client,
                 contents=contents,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
+                    response_schema=HomeworkBatchReviewSchema,
                 ),
             )
             parsed = HomeworkBatchReviewSchema.model_validate_json(response.text)
