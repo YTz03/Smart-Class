@@ -1288,6 +1288,27 @@ def test_new_course_starts_empty_duplicate_rejected_and_manual_roster_crud():
     )
     assert r_add2.status_code == 201
 
+    # Create a closed past session + attendance + homework for 201112224 before editing her ID
+    past_sess = LectureSession.objects.create(
+        course=course, title="Past Lesson", status=LectureSession.Status.CLOSED
+    )
+    AttendanceRecord.objects.create(
+        session=past_sess,
+        student_id="201112224",
+        student_name="נועה כהן",
+        roster_entry_id=entry_id,
+        status=AttendanceRecord.Status.PRESENT,
+        approval_status=AttendanceRecord.ApprovalStatus.APPROVED,
+    )
+    hw = HomeworkAssignment.objects.create(course=course, title="Past HW", prompt="Do task")
+    HomeworkSubmission.objects.create(
+        assignment=hw,
+        student_id="201112224",
+        student_name="נועה כהן",
+        submission_type=HomeworkSubmission.SubmissionType.FILE_OR_TEXT,
+        code_content="print(1)",
+    )
+
     r_patch = client.patch(
         f"/api/v1/courses/{course.id}/roster/{entry_id}/",
         data=json.dumps({"student_id": "201119997", "full_name": "נועה כהן-לוי", "email": "noal@uni.edu"}),
@@ -1296,6 +1317,26 @@ def test_new_course_starts_empty_duplicate_rejected_and_manual_roster_crud():
     assert r_patch.status_code == 200
     assert r_patch.json()["entry"]["student_id"] == "201119997"
     assert r_patch.json()["entry"]["full_name"] == "נועה כהן-לוי"
+
+    # Old ID loses access to course & past lesson; new ID retains access & migrated history
+    old_stu = Client()
+    old_sess_res = old_stu.get(
+        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student&student_id=201112224"
+    ).json()
+    assert old_sess_res["student_access"]["allowed"] is False
+    assert old_sess_res["student_access"]["status"] == "NOT_ENROLLED"
+    old_course_res = old_stu.post(f"/student/courses/{course.id}/", {"student_id": "201112224"})
+    assert "Verify Course Access" in old_course_res.content.decode("utf-8")
+
+    new_stu = Client()
+    new_sess_res = new_stu.get(
+        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student&student_id=201119997"
+    ).json()
+    assert new_sess_res["student_access"]["allowed"] is True
+    assert AttendanceRecord.objects.filter(session=past_sess, student_id="201119997").exists()
+    assert not AttendanceRecord.objects.filter(session=past_sess, student_id="201112224").exists()
+    assert HomeworkSubmission.objects.filter(assignment=hw, student_id="201119997").exists()
+    assert not HomeworkSubmission.objects.filter(assignment=hw, student_id="201112224").exists()
 
     # Cross-teacher isolation -> 403
     other_client = Client()
@@ -1309,6 +1350,15 @@ def test_new_course_starts_empty_duplicate_rejected_and_manual_roster_crud():
     r_del = client.delete(f"/api/v1/courses/{course.id}/roster/{entry_id}/")
     assert r_del.status_code == 200
     assert r_del.json()["total"] == 1
+    assert not AttendanceRecord.objects.filter(session__course=course, student_id="201119997").exists()
+    assert not HomeworkSubmission.objects.filter(assignment__course=course, student_id="201119997").exists()
+    del_sess_res = new_stu.get(
+        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student&student_id=201119997"
+    ).json()
+    assert del_sess_res["student_access"]["allowed"] is False
+    assert del_sess_res["student_access"]["status"] == "NOT_ENROLLED"
+    del_course_res = new_stu.post(f"/student/courses/{course.id}/", {"student_id": "201119997"})
+    assert "Verify Course Access" in del_course_res.content.decode("utf-8")
 
     r_clr = client.post(f"/api/v1/courses/{course.id}/roster/clear/")
     assert r_clr.status_code == 200
@@ -2242,6 +2292,8 @@ def test_tc_student_hub_two_level_courses_lessons_and_homework():
     assert 'if (navPoll) navPoll.classList.toggle("d-none", !isLive);' in portal_html
     assert 'id="checkin-done-view"' in portal_html
     assert 'id="checkin-form-wrap"' in portal_html
+    assert "lastCommentsSig" in portal_html
+    assert "data-comment-id" in portal_html
 
     # Student Check-In state hides PIN form once student is already checked in (PRESENT/LATE)
     before_chk = stu.get(

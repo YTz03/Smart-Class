@@ -366,6 +366,7 @@ document.getElementById("qa-form").addEventListener("submit", async (e) => {
 
 const initialTabParam = (new URLSearchParams(window.location.search).get("tab") || "").trim().toLowerCase();
 let appliedInitialTab = false;
+let lastCommentsSig = "";
 
 async function refreshStudent() {
   const sid = encodeURIComponent(activeStudentId);
@@ -524,67 +525,123 @@ async function refreshStudent() {
 
   // Q&A list
   const qaBox = document.getElementById("stu-qa-list");
-  const qFrag = document.createDocumentFragment();
-  (data.comments || []).forEach(c => {
-    const card = document.createElement("div");
-    card.className = `card p-3 ${c.is_resolved ? "border-success" : ""}`;
-    const top = document.createElement("div");
-    top.className = "d-flex justify-content-between small text-muted mb-1";
-    top.textContent = `[${c.category}] ${c.author_display}${c.is_pinned ? " • 📌 Pinned" : ""}${c.is_resolved ? " • ✓ Resolved" : ""}`;
-    const body = document.createElement("p");
-    body.className = "mb-2"; body.dir = "auto"; body.textContent = c.body;
-    const row = document.createElement("div");
-    row.className = "d-flex gap-2 mb-2";
-    const upBtn = document.createElement("button");
-    if (c.has_upvoted) {
-      upBtn.className = "btn btn-sm btn-primary";
-      upBtn.disabled = true;
-      upBtn.textContent = `✓ Upvoted (${c.upvotes})`;
-    } else {
-      upBtn.className = "btn btn-sm btn-outline-secondary";
-      upBtn.textContent = `Upvote (${c.upvotes})`;
-      upBtn.onclick = async () => {
-        upBtn.disabled = true;
-        const { sid: s } = getActiveIdentity();
-        await fetch(`/api/v1/comments/${c.id}/upvote/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ student_id: s }),
-        });
-        refreshStudent();
-      };
-    }
-    row.appendChild(upBtn);
-    card.append(top, body, row);
-
-    (c.replies || []).forEach(rep => {
-      const repDiv = document.createElement("div");
-      repDiv.className = "ms-3 ps-2 border-start small mb-1";
-      repDiv.textContent = `${rep.author_display}: ${rep.body}`;
-      card.appendChild(repDiv);
+  const commentsList = data.comments || [];
+  const commentsSig = JSON.stringify(commentsList);
+  if (commentsSig !== lastCommentsSig) {
+    lastCommentsSig = commentsSig;
+    const activeIds = new Set(commentsList.map((c) => String(c.id)));
+    const existingCards = new Map();
+    qaBox.querySelectorAll("[data-comment-id]").forEach((el) => {
+      if (!activeIds.has(el.dataset.commentId)) {
+        el.remove();
+      } else {
+        existingCards.set(el.dataset.commentId, el);
+      }
     });
 
-    const repForm = document.createElement("div");
-    repForm.className = "input-group input-group-sm mt-2";
-    const repIn = document.createElement("input");
-    repIn.type = "text"; repIn.className = "form-control"; repIn.placeholder = "Reply...";
-    const repSend = document.createElement("button");
-    repSend.className = "btn btn-outline-primary"; repSend.textContent = "Reply";
-    repSend.onclick = async () => {
-      const { sid: s, sname } = getActiveIdentity();
-      if (!repIn.value.trim()) return;
-      await fetch(`/api/v1/comments/${c.id}/replies/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ portal: "student", author_id: s, author_name: sname, body: repIn.value.trim() }),
+    commentsList.forEach((c, idx) => {
+      const cid = String(c.id);
+      let card = existingCards.get(cid);
+      const isNew = !card;
+      if (isNew) {
+        card = document.createElement("div");
+        card.dataset.commentId = cid;
+
+        const top = document.createElement("div");
+        top.className = "d-flex justify-content-between small text-muted mb-1 js-qa-top";
+        const body = document.createElement("p");
+        body.className = "mb-2 js-qa-body";
+        body.dir = "auto";
+        const row = document.createElement("div");
+        row.className = "d-flex gap-2 mb-2 js-qa-row";
+        const repliesEl = document.createElement("div");
+        repliesEl.className = "js-qa-replies";
+
+        const repForm = document.createElement("div");
+        repForm.className = "input-group input-group-sm mt-2 js-qa-reply-form";
+        const repIn = document.createElement("input");
+        repIn.type = "text";
+        repIn.className = "form-control";
+        repIn.placeholder = "Reply...";
+        const repSend = document.createElement("button");
+        repSend.type = "button";
+        repSend.className = "btn btn-outline-primary";
+        repSend.textContent = "Reply";
+        const sendReply = async () => {
+          const { sid: s, sname } = getActiveIdentity();
+          const text = repIn.value.trim();
+          if (!text) return;
+          repSend.disabled = true;
+          try {
+            const repRes = await fetch(`/api/v1/comments/${c.id}/replies/`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ portal: "student", author_id: s, author_name: sname, body: text }),
+            });
+            if (repRes.ok) {
+              repIn.value = "";
+              lastCommentsSig = "";
+              refreshStudent();
+            }
+          } finally {
+            repSend.disabled = false;
+          }
+        };
+        repSend.onclick = sendReply;
+        repIn.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            sendReply();
+          }
+        });
+        repForm.append(repIn, repSend);
+
+        card.append(top, body, row, repliesEl, repForm);
+      }
+
+      card.className = `card p-3 ${c.is_resolved ? "border-success" : ""}`;
+      card.querySelector(".js-qa-top").textContent = `[${c.category}] ${c.author_display}${c.is_pinned ? " • 📌 Pinned" : ""}${c.is_resolved ? " • ✓ Resolved" : ""}`;
+      card.querySelector(".js-qa-body").textContent = c.body;
+
+      const row = card.querySelector(".js-qa-row");
+      const upBtn = document.createElement("button");
+      if (c.has_upvoted) {
+        upBtn.className = "btn btn-sm btn-primary";
+        upBtn.disabled = true;
+        upBtn.textContent = `✓ Upvoted (${c.upvotes})`;
+      } else {
+        upBtn.className = "btn btn-sm btn-outline-secondary";
+        upBtn.textContent = `Upvote (${c.upvotes})`;
+        upBtn.onclick = async () => {
+          upBtn.disabled = true;
+          const { sid: s } = getActiveIdentity();
+          await fetch(`/api/v1/comments/${c.id}/upvote/`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ student_id: s }),
+          });
+          lastCommentsSig = "";
+          refreshStudent();
+        };
+      }
+      row.replaceChildren(upBtn);
+
+      const repFrag = document.createDocumentFragment();
+      (c.replies || []).forEach(rep => {
+        const repDiv = document.createElement("div");
+        repDiv.className = "ms-3 ps-2 border-start small mb-1";
+        repDiv.textContent = `${rep.author_display}: ${rep.body}`;
+        repFrag.appendChild(repDiv);
       });
-      refreshStudent();
-    };
-    repForm.append(repIn, repSend);
-    card.appendChild(repForm);
-    qFrag.appendChild(card);
-  });
-  qaBox.replaceChildren(qFrag);
+      card.querySelector(".js-qa-replies").replaceChildren(repFrag);
+
+      if (isNew) {
+        qaBox.appendChild(card);
+      } else if (qaBox.children[idx] !== card) {
+        qaBox.insertBefore(card, qaBox.children[idx] || null);
+      }
+    });
+  }
 
   // Published Summary
   const sumBox = document.getElementById("stu-summary-box");

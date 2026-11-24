@@ -4,7 +4,16 @@ import openpyxl
 from django.db import transaction
 from django.db.models import Q
 
-from classroom.models import Course, CourseRosterEntry
+from classroom.models import (
+    AttendanceRecord,
+    Comment,
+    CommentReply,
+    CommentUpvote,
+    Course,
+    CourseRosterEntry,
+    HomeworkSubmission,
+    PollVote,
+)
 from classroom.services.errors import (
     BadRequestProblemError,
     ConflictProblemError,
@@ -221,25 +230,136 @@ class RosterService:
     ) -> CourseRosterEntry:
         sid, name = StudentIdentityValidator.validate_id_and_name(student_id, full_name)
         cleaned_email = str(email or "").strip()
+        course = entry.course
+        old_sid = entry.student_id
         if (
-            CourseRosterEntry.objects.filter(course=entry.course, student_id=sid)
+            CourseRosterEntry.objects.filter(course=course, student_id=sid)
             .exclude(pk=entry.pk)
             .exists()
         ):
             raise ConflictProblemError(
                 f"Another student on this roster already uses Student ID '{sid}'."
             )
-        entry.student_id = sid
-        entry.full_name = name
-        entry.email = cleaned_email
-        entry.save(update_fields=["student_id", "full_name", "email"])
+        with transaction.atomic():
+            entry.student_id = sid
+            entry.full_name = name
+            entry.email = cleaned_email
+            entry.save(update_fields=["student_id", "full_name", "email"])
+
+            att_scope = AttendanceRecord.objects.filter(session__course=course).filter(
+                Q(student_id=old_sid) | Q(roster_entry=entry)
+            )
+            if sid != old_sid:
+                conflict_session_ids = list(
+                    att_scope.exclude(student_id=sid).values_list("session_id", flat=True)
+                )
+                if conflict_session_ids:
+                    AttendanceRecord.objects.filter(
+                        session_id__in=conflict_session_ids, student_id=sid
+                    ).delete()
+                att_scope.update(
+                    student_id=sid,
+                    student_name=name,
+                    roster_entry=entry,
+                    not_on_roster=False,
+                )
+
+                hw_conflict_ids = list(
+                    HomeworkSubmission.objects.filter(
+                        assignment__course=course, student_id=old_sid
+                    ).values_list("assignment_id", flat=True)
+                )
+                if hw_conflict_ids:
+                    HomeworkSubmission.objects.filter(
+                        assignment_id__in=hw_conflict_ids, student_id=sid
+                    ).delete()
+                HomeworkSubmission.objects.filter(
+                    assignment__course=course, student_id=old_sid
+                ).update(student_id=sid, student_name=name)
+
+                Comment.objects.filter(
+                    session__course=course, student_id=old_sid
+                ).update(student_id=sid, student_name=name)
+                CommentReply.objects.filter(
+                    comment__session__course=course,
+                    author_role=CommentReply.AuthorRole.STUDENT,
+                    author_id=old_sid,
+                ).update(author_id=sid, author_name=name)
+
+                for upvote in CommentUpvote.objects.filter(
+                    comment__session__course=course, student_id=old_sid
+                ).select_related("comment"):
+                    if CommentUpvote.objects.filter(
+                        comment=upvote.comment, student_id=sid
+                    ).exists():
+                        comment = upvote.comment
+                        upvote.delete()
+                        comment.upvotes = CommentUpvote.objects.filter(
+                            comment=comment
+                        ).count()
+                        comment.save(update_fields=["upvotes"])
+                    else:
+                        upvote.student_id = sid
+                        upvote.save(update_fields=["student_id"])
+
+                for vote in PollVote.objects.filter(
+                    poll__session__course=course, student_id=old_sid
+                ).select_related("poll", "option"):
+                    if PollVote.objects.filter(
+                        poll=vote.poll, student_id=sid
+                    ).exists():
+                        opt = vote.option
+                        vote.delete()
+                        opt.vote_count = PollVote.objects.filter(option=opt).count()
+                        opt.save(update_fields=["vote_count"])
+                    else:
+                        vote.student_id = sid
+                        vote.save(update_fields=["student_id"])
+            else:
+                att_scope.update(
+                    student_name=name, roster_entry=entry, not_on_roster=False
+                )
+                HomeworkSubmission.objects.filter(
+                    assignment__course=course, student_id=sid
+                ).update(student_name=name)
+                Comment.objects.filter(
+                    session__course=course, student_id=sid
+                ).update(student_name=name)
+                CommentReply.objects.filter(
+                    comment__session__course=course,
+                    author_role=CommentReply.AuthorRole.STUDENT,
+                    author_id=sid,
+                ).update(author_name=name)
         return entry
 
     @staticmethod
     def delete_entry(entry: CourseRosterEntry) -> None:
-        entry.delete()
+        with transaction.atomic():
+            course = entry.course
+            sid = entry.student_id
+            AttendanceRecord.objects.filter(
+                Q(session__course=course) & (Q(student_id=sid) | Q(roster_entry=entry))
+            ).delete()
+            HomeworkSubmission.objects.filter(
+                assignment__course=course, student_id=sid
+            ).delete()
+            entry.delete()
 
     @staticmethod
     def clear_roster(course: Course) -> int:
-        deleted_count, _ = CourseRosterEntry.objects.filter(course=course).delete()
-        return deleted_count
+        with transaction.atomic():
+            roster_sids = list(
+                CourseRosterEntry.objects.filter(course=course).values_list(
+                    "student_id", flat=True
+                )
+            )
+            att_filter = Q(roster_entry__course=course)
+            if roster_sids:
+                att_filter = att_filter | Q(student_id__in=roster_sids)
+            AttendanceRecord.objects.filter(Q(session__course=course) & att_filter).delete()
+            if roster_sids:
+                HomeworkSubmission.objects.filter(
+                    assignment__course=course, student_id__in=roster_sids
+                ).delete()
+            deleted_count, _ = CourseRosterEntry.objects.filter(course=course).delete()
+            return deleted_count
