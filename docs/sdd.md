@@ -18,7 +18,7 @@ flowchart LR
 
     SmartClass["🎓 Smart Class Platform<br/>(Django 5.2 LTS + Local CV ONNX)"]
 
-    Gemini["✨ Google Gemini API<br/>(gemini-3.5-flash-lite)"]
+    Gemini["✨ Google Gemini API<br/>(gemini-3.5-flash-lite + fallbacks)"]
     GitHub["🐙 GitHub Public Repos<br/>(REST API / Shallow Fetch)"]
 
     Lecturer -->|"Manages Courses & Rosters,<br/>Runs QR/PIN & Photo Audit,<br/>Exports Sheets, Moderates Q&A/Polls,<br/>Publishes Summaries, Runs Batch Grading"| SmartClass
@@ -31,7 +31,7 @@ flowchart LR
 
 ## 2. Container Architecture (C4 Level 2 — Docker Compose & GCP Cloud Run)
 
-Smart Class uses identical containerized runtime semantics locally (`docker compose`) and in cloud production (**GCP Cloud Run** + **GCP Cloud SQL**).
+Smart Class uses identical containerized runtime semantics locally (`docker compose`) and in cloud production (**GCP Cloud Run** + **GCP Cloud SQL via Private IP**; DB credentials supplied as `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/`DB_PASSWORD` from Secret Manager, `DATABASE_URL` locally). Django admin is served at `/management-dashboard/`.
 
 ```mermaid
 flowchart TB
@@ -78,7 +78,7 @@ flowchart TB
     Views --> ExportSvc["SpreadsheetExportService<br/>(Per-Lecture & Course Matrix CSV/XLSX)"]
     Views --> InterSvc["ClassroomInteractionService<br/>(Tagged Q&A + Replies + Sequential Polls)"]
     Views --> GitSvc["GitHubRepoService<br/>(Safe Public Repo Fetch & Filter)"]
-    Views --> GeminiSvc["GeminiAIService<br/>(Gemini 3.5 Flash-Lite Draft Summary & Batch 0-100 Grading)"]
+    Views --> GeminiSvc["GeminiAIService<br/>(Gemini 3.5 Flash-Lite Draft Summary & Batch 0-100 Grading + model fallback)"]
     Views --> ErrHandler["ProblemDetailsErrorHandler<br/>(RFC 9457 application/problem+json)"]
 
     RosterSvc & RegSvc & PhotoSvc & ExportSvc & InterSvc & GeminiSvc --> ORM["Django ORM & PostgreSQL 16"]
@@ -89,13 +89,13 @@ flowchart TB
 | Component | Module / Owner | Core Responsibility |
 | :--- | :--- | :--- |
 | **`RosterService`** | `services/roster.py` | Parses uploaded `.csv`/`.xlsx` rosters (`Student ID`, `Full Name`), normalizes UTF-8/BOM text, upserts `CourseRosterEntry`, and resolves ID-based membership checks. |
-| **`AttendanceTokenService`** | `services/attendance_token.py` | Computes deterministic `15s` epoch-bucketed HMAC-SHA256 tokens and 4-digit PINs, validates `[bucket, bucket - 1]` (`30s` grace window), and renders inline SVG QR codes via `qrcode`. |
+| **`AttendanceTokenService`** | `services/attendance_token.py` | Computes deterministic `15s` epoch-bucketed HMAC-SHA256 tokens and 4-digit PINs, validates `[bucket, bucket - 1]` (`30s` grace window; QR tokens additionally accept `bucket - 2` — `45s` total — when `extra_qr_grace=True`, i.e. the student has no saved identity), and renders inline SVG QR codes via `qrcode`. |
 | **`AttendanceRegistrationService`** | `services/attendance_reg.py` | Enforces signed `device_lock` cookie (1 student ID per device/session), auto-flags unknown IDs as `PENDING (Not on Roster)`, assigns `PRESENT`/`LATE` via cutoff, and processes lecturer Approve/Reject/manual toggles. |
 | **`PhotoHeadcountService`** | `services/photo_headcount.py` | Decodes uploaded lecture-hall photo bytes in memory with `opencv-python-headless`, runs local CPU `onnxruntime` (`YOLOv8n`/`YOLO11n` ONNX `person` detector), persists integer `photo_headcount`, supports manual adjustment, and immediately drops image buffers. |
 | **`SpreadsheetExportService`** | `services/exports.py` | Streams UTF-8-BOM CSV and formatted `.xlsx` (`openpyxl`) workbooks for both **Per-Lecture Sheets** and **Full-Course Attendance Matrices**, flagging Pending rows, omitting Rejected rows, and adding the Session Summary + QR-vs-Photo Gap block. |
-| **`ClassroomInteractionService`** | `services/interactions.py` | Manages `Question`/`Suggestion` comments, peer-anonymity display projection, 1-level `CommentReply` threads, lecturer resolution/pinning/moderation, atomic `F('upvotes') + 1`, `LIVE`->`OFFLINE` badge state, and sequential survey polls (presets + custom, blind pre-vote results, `UniqueConstraint(poll, student_id)`). |
+| **`ClassroomInteractionService`** | `services/interactions.py` | Manages `Question`/`Suggestion` comments, peer-anonymity display projection (`author_display` per viewer plus `public_author_display` for the projector), 1-level `CommentReply` threads, lecturer resolution/pinning/moderation, atomic `F('upvotes') + 1`, `LIVE`->`OFFLINE` badge state, and sequential survey polls (presets + custom, blind pre-vote results, `UniqueConstraint(poll, student_id)`). |
 | **`GitHubRepoService`** | `services/github_repo.py` | Validates public GitHub URLs, downloads source trees cleanly with vendor/binary filtering and per-submission byte caps, and translates HTTP `404`/`403` into structured RFC 9457 errors. |
-| **`GeminiAIService`** | `services/gemini_ai.py` | Exclusive **Google Gemini API (`gemini-3.5-flash-lite`)** client. Runs Part 5 transcript/audio/video extraction into 4-section `DRAFT` summaries (cleaning temporary media) and Part 6 cohort batch evaluation returning `0–100` integer scores, qualitative paragraphs, and anonymized peer context. |
+| **`GeminiAIService`** | `services/gemini_ai.py` | Exclusive **Google Gemini API** client (default `gemini-3.5-flash-lite` via `GEMINI_MODEL`; one retry on 503/429 then fallback to `gemini-3.5-flash` → `gemini-3.1-flash-lite`). Runs Part 5 transcript/audio/video extraction into 4-section `DRAFT` summaries (cleaning temporary media) and Part 6 cohort batch evaluation (auto-derived 100-point rubric for unrubricated assignments, class-wide shared-mistake detection) returning `0–100` integer scores, qualitative paragraphs, and anonymized peer context. |
 | **`ProblemDetailsErrorHandler`** | `services/errors.py` | Formats all `/api/v1/*` validation, conflict, auth, CV, GitHub, and Gemini failures as RFC 9457 `application/problem+json`. |
 
 ---
@@ -115,7 +115,7 @@ flowchart TB
 
 ### ADR-01: Stateless Time-Bucketed HMAC-SHA256 for 15s Rotating QR & PIN
 - **Context:** QR/PIN check-in must block remote screenshot sharing without hammering PostgreSQL every 15 seconds or failing students mid-camera-focus.
-- **Decision:** Compute `token` and 4-digit `pin` deterministically from `(session.hmac_secret, int(epoch // 15))` and validate `[current_bucket, current_bucket - 1]` (`30s` total grace window), verified in-container at `1.31 us/op`.
+- **Decision:** Compute `token` and 4-digit `pin` deterministically from `(session.hmac_secret, int(epoch // 15))` and validate `[current_bucket, current_bucket - 1]` (`30s` total grace window), verified in-container at `1.31 us/op`. **Amendment:** because a first-time student (no saved Student ID/Full Name) must type their identity after scanning, `verify_token_or_pin(..., extra_qr_grace=True)` also accepts `current_bucket - 2` for the QR token only (`45s`); `api_checkin` enables it when the client sends `first_time_login`, no identity cookies exist, or the signed `smartclass_first_qr` cookie (set by `/attend/<code>/?t=` for 120s) matches the submitted token. The PIN window is unchanged.
 
 ### ADR-02: 2-Second Stateless JSON Polling over WebSockets
 - **Context:** Live projector QR/poll updates and mobile Q&A feeds need real-time responsiveness without stateful Redis/Channels infrastructure overhead on Cloud Run.
@@ -130,9 +130,9 @@ flowchart TB
 - **Alternatives Rejected:** PyTorch + Ultralytics (~2+ GB image bloat); external Vision LLMs (latency + sending student faces off-site).
 - **Decision:** Use `opencv-python-headless` + `onnxruntime` running quantized/lightweight `YOLOv8n` or `YOLO11n` ONNX on CPU in memory, expose manual lecturer correction, and discard raw image bytes immediately after counting.
 
-### ADR-05: Exclusive Google Gemini API (`gemini-3.5-flash-lite`) with Draft/Publish & Batch `0–100` Grading
+### ADR-05: Exclusive Google Gemini API (default `gemini-3.5-flash-lite`, with model fallback) with Draft/Publish & Batch `0–100` Grading
 - **Context:** Earlier drafts considered a deterministic local fallback for AI features, which risked masking real API configuration errors and producing shallow pseudo-summaries; additionally, `gemini-2.5-flash` is deprecated/rerouted by Google in favor of Gemini 3.x endpoints.
-- **Decision:** Use **Google Gemini API (`gemini-3.5-flash-lite`) exclusively** for Part 5 (`.vtt`/`.srt`/`.txt`/paste/`.mp4`/`.m4a`/`.mp3` -> 4-section `DRAFT` -> Lecturer `PUBLISH`) and Part 6 (batch comparative review -> `0–100` numeric score + qualitative paragraph + anonymized peer context). Surface explicit retryable RFC 9457 errors on API failure.
+- **Decision:** Use **Google Gemini API exclusively** (default `gemini-3.5-flash-lite`, overridable with `GEMINI_MODEL`; on 503/429/404 retry once, then fall back to `gemini-3.5-flash` and `gemini-3.1-flash-lite` — still no mock/synthetic output) for Part 5 (`.vtt`/`.srt`/`.txt`/paste/`.mp4`/`.m4a`/`.mp3` -> 4-section `DRAFT` -> Lecturer `PUBLISH`) and Part 6 (batch comparative review -> `0–100` numeric score + qualitative paragraph + anonymized peer context). Surface explicit retryable RFC 9457 errors on API failure.
 
 ### ADR-06: PostgreSQL 16 + Dual Auth Boundary (Teacher Accounts / Passwordless Student ID+Name)
 - **Context:** Multiple teachers need private ownership of courses, rosters, and spreadsheets, whereas forcing 100+ freshmen to register/verify passwords stalls class check-in.

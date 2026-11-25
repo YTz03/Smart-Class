@@ -11,7 +11,7 @@
 All backend dependencies, database engines, computer-vision libraries, and tests run strictly inside **Docker containers** (`python:3.12-slim` + `postgres:16` via Docker Compose) for development, benchmarking, and grading portability. Local host virtual environments (`.venv`) and SQLite databases are **explicitly excluded**.
 
 - **Local / Grading Environment:** Docker Compose (`web` service on `python:3.12-slim`, `db` service on `postgres:16`).
-- **Target Cloud Production:** **GCP Cloud Run** (stateless Django container) + **GCP Cloud SQL for PostgreSQL 16** connected via `DATABASE_URL`.
+- **Target Cloud Production:** **GCP Cloud Run** (stateless Django container) + **GCP Cloud SQL for PostgreSQL 16 (Private IP)**; credentials injected as `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/`DB_PASSWORD` (Secret Manager). `DATABASE_URL` is used for local Compose.
 
 ---
 
@@ -31,7 +31,7 @@ All backend dependencies, database engines, computer-vision libraries, and tests
 | Layer | Tool / Library | Measured Container Version | Target Role & Verification Status |
 | :--- | :--- | :--- | :--- |
 | **Lecture-Hall Headcount (CV)** | **`opencv-python-headless` + `onnxruntime` + `numpy` (`YOLOv8n` ONNX)** | `opencv-python-headless 5.0.0`, `onnxruntime 1.32.0`, `numpy 2.5.4` | Local CPU `person` class detection on a single uploaded classroom photo. Avoids heavyweight PyTorch (~2 GB image bloat) and keeps student faces off external cloud APIs. **Uploaded photo bytes are decoded in RAM and discarded immediately after counting; only the integer count persists.** *(Status: **Verified** in `python:3.12-slim` against real assignment lecture-hall photo.)* |
-| **AI Media & Grading Engine** | **Google Gemini API (`google-genai`, `pydantic`, `gemini-3.5-flash-lite`)** | `google-genai 3.3.0`, `pydantic 2.14.3` | **Exclusive AI provider — zero local/deterministic mock fallback.** Migrated from deprecated `gemini-2.5-flash` (which faces Google deprecation/rerouting) to **`gemini-3.5-flash-lite`**. Part 5 processes `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` audio/video uploads into structured 4-section draft summaries. Part 6 runs batch comparative evaluation outputting a `0–100` numeric score, qualitative feedback, and anonymized peer context. *(Status: **SDK & Structured JSON Schemas Verified** in container; live `GEMINI_API_KEY` latency spike pending key setup in `.env`.)* |
+| **AI Media & Grading Engine** | **Google Gemini API (`google-genai`, `pydantic`, `gemini-3.5-flash-lite`)** | `google-genai 3.3.0`, `pydantic 2.14.3` | **Exclusive AI provider — zero local/deterministic mock fallback.** Migrated from deprecated `gemini-2.5-flash` (which faces Google deprecation/rerouting) to **`gemini-3.5-flash-lite`** (default, set by `GEMINI_MODEL`); on 503/429/404 the service retries once and then falls back to `gemini-3.5-flash` and `gemini-3.1-flash-lite`. Part 5 processes `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` audio/video uploads into structured 4-section draft summaries. Part 6 runs batch comparative evaluation outputting a `0–100` numeric score, qualitative feedback, and anonymized peer context. *(Status: **SDK & Structured JSON Schemas Verified** in container; **both Part 5 lecture summary (`.vtt` transcript + `.m4a` audio) and Part 6 batch homework review verified live** against the real Gemini API on 2026-11-25 — see §3.2.)* |
 | **GitHub Repo Inspection** | **GitHub REST API (`httpx`)** | `httpx 0.28.1` | Reads student-submitted public GitHub repository URLs safely (`default_branch` resolution, extension allowlists, vendor skipping, `150 KB` byte cap, RFC 9457 `404` mapping). *(Status: **Verified** in `python:3.12-slim`.)* |
 
 ---
@@ -73,8 +73,17 @@ The following real-life benchmarks were executed inside isolated `python:3.12-sl
    - **Spike 7 (Google Gemini SDK `google-genai` & Pydantic Constraints):**
      - Verified `SessionSummaryDraftSchema` keys (`['executive_summary', 'key_concepts', 'topic_timeline', 'action_items']`), `StudentSubmissionReviewSchema.score` integer constraints (`minimum: 0`, `maximum: 100`), `genai.Client` JSON config serialization, and fail-fast RFC 9457 `503 GEMINI_UNAVAILABLE` output *(live API round-trip skipped because `GEMINI_API_KEY` was unset in the ephemeral container env)*.
 
-### 3.2 Remaining Live-Credential Check (Phase B Setup)
-Once `GEMINI_API_KEY` is supplied in `.env` during Phase B implementation, run one live smoke test against `gemini-3.5-flash-lite` verifying `.mp4`/`.vtt` summarization latency and multi-submission `0–100` cohort grading.
+### 3.2 Live Gemini Verification (2026-11-25)
+**Executed — Part 6 batch homework review (live, real `GEMINI_API_KEY`, default model `gemini-3.5-flash-lite`):** the opt-in test `test_live_gemini_batch_review_shared_vs_individual_mistakes` (`docker compose exec -T -e RUN_LIVE_GEMINI=1 web pytest classroom/tests.py -k live_gemini -s`) submitted an assignment with no explicit rubric (Q1 `add`, Q2 `reverse`, Q3 `is_palindrome`) and 3 students: two made the identical mistake on Q2, one made a different mistake on Q3.
+- Result: **passed** (whole test ≈ 5 s including DB setup). Each student received an integer `0–100` score (all `67`, batch average `66.7`), a per-question feedback paragraph, and an anonymized peer note with no names/IDs.
+- Rubric derivation: the cohort summary shows the AI derived an equal-weight rubric (Q1/Q2/Q3 ≈ 33.3 points each) on its own.
+- Shared vs. individual mistakes: the two students with the same Q2 mistake were told *"more students in the class made the exact same mistake on Q2"*; the student whose Q3 mistake was unique was told it was *"an individual gap"* and that classmates solved it correctly.
+- Observation: the AI's wording is slightly awkward ("more students in the class" when exactly two shared the mistake) but factually correct. The lecturer-only `cohort_summary` contains real student names; it is not exposed on the student `my-review` endpoint.
+
+**Executed — Part 5 lecture summary (live, real `GEMINI_API_KEY`, default model `gemini-3.5-flash-lite`):**
+- **`.vtt` transcript (`test_live_gemini_summary_from_vtt_transcript`):** **passed** (`latency = 21.54 s` for `generate_session_summary_draft`). Produced a 3-paragraph `executive_summary`, 5 `key_concepts`, 6 timestamped `topic_timeline` entries matching the `.vtt` cues (`00:00`–`01:25`), and concrete `action_items`, saved as `DRAFT`, verified zero leftover temp files, and published to `PUBLISHED`.
+- **`.m4a` audio upload (`test_live_gemini_summary_from_audio_upload`):** **passed** (`latency = 12.94 s` for `generate_session_summary_draft`, including Gemini File API upload, audio transcription/summarization, and remote file deletion; 225 KB AAC `.m4a` lecture audio). Produced a 3-paragraph `executive_summary`, 4 `key_concepts`, 4 timestamped `topic_timeline` segments (`00:00`–`00:28`), and 3 `action_items`, saved as `DRAFT`, verified zero leftover `smartclass_media_*` temp files on disk, and published to `PUBLISHED`.
+- Note: the tests do not log which model in the fallback chain (`gemini-3.5-flash-lite` -> `gemini-3.5-flash` -> `gemini-3.1-flash-lite`) answered each call.
 
 ---
 
@@ -83,7 +92,7 @@ Once `GEMINI_API_KEY` is supplied in `.env` during Phase B implementation, run o
 | :--- | :--- |
 | **SQLite in Production / Compose** | Fails concurrent classroom bursts (`database is locked`) and differs semantically from Cloud SQL PostgreSQL. |
 | **Local PyTorch + Ultralytics Runtime** | Adds ~2+ GB of heavy ML dependencies inside the container; ONNX Runtime + OpenCV achieves identical YOLO inference with ~10x smaller image footprint. |
-| **Deterministic / Mock AI Fallback** | Explicitly excluded in final specification; Gemini API (`gemini-3.5-flash-lite`) is the single authoritative AI engine for Parts 5 & 6. |
+| **Deterministic / Mock AI Fallback** | Explicitly excluded in final specification; Gemini API (default `gemini-3.5-flash-lite`, with fallback models) is the single authoritative AI engine for Parts 5 & 6. |
 | **Moodle / Zoom / "מידע אישי" Integrations** | Explicitly forbidden by Ex2 specification; Smart Class operates standalone with manual/file inputs. |
 | **GPS / Geolocation Check-In** | Unreliable indoors across lecture-hall floors/concrete walls; replaced with projector 15s HMAC QR + 4-digit PIN + signed device cookie + photo headcount audit. |
 | **SPA Build Pipelines (React/Vite/Next.js)** | Unnecessary dual-build complexity for a 10-day OOP/OOD KISS web deliverable. |

@@ -22,12 +22,13 @@ Core architectural principles:
 ## 2. Scope of Work & Functional Deliverables
 
 ### Foundation: Roles, Authentication & Course Rosters
-- **Teacher / Lecturer Accounts:** Standard authenticated Django accounts (`django.contrib.auth`). Lecturers sign in to create/manage courses, upload rosters, launch sessions, review attendance/headcounts, moderate Q&A, run polls, draft/publish AI summaries, and trigger batch homework reviews.
+- **Teacher / Lecturer Accounts:** Standard authenticated Django accounts (`django.contrib.auth`) provisioned by an administrator (public self-registration disabled; Django admin at `/management-dashboard/`). Lecturers sign in to create/manage courses, upload rosters, launch sessions, review attendance/headcounts, moderate Q&A, run polls, draft/publish AI summaries, and trigger batch homework reviews.
 - **Course Roster Ingestion (Course Start):** Each course requires an uploaded roster (`.csv` or `.xlsx`) containing at least **`Student ID`** and **`Full Name`**. Lecturers may also add/update entries manually.
 - **Zero-Password Student Identity:** Students do not register passwords. When scanning a QR/URL or accessing Q&A/Polls/Homework, every student submits **both `Student ID` and `Full Name`** regardless of roster presence (persisted client-side via `localStorage` + signed cookie for instant reuse). Matching against the course roster strictly keys on **`Student ID`**.
+- **Student Hub:** `/student/` lists the student's courses (after entering their Student ID once) and `/student/courses/<id>/` lists that course's lessons and homework.
 
 ### Part 1: Attendance Marking & Photo Headcount Verification
-- **Rolling 15s QR + 4-Digit PIN Fallback:** Live projector endpoint generates a server-side SVG QR (`/attend/<code>/?t=<hmac_token>`) and a compact corner 4-digit PIN rotating every **15 seconds**, accepting a **1-bucket grace window (30 seconds total)** to tolerate camera focus delay.
+- **Rolling 15s QR + 4-Digit PIN Fallback:** Live projector endpoint generates a server-side SVG QR (`/attend/<code>/?t=<hmac_token>`) and a compact corner 4-digit PIN rotating every **15 seconds**, accepting a **1-bucket grace window (30 seconds total)** to tolerate camera focus delay; a student scanning the QR **without a saved Student ID + Full Name** gets one extra 15s bucket for the QR token (**45 seconds total**) so entering their identity does not expire the scan.
 - **Anti-Cheat Without Geolocation:** Signed device-lock cookie limits each browser/device to one `Student ID` check-in per lecture session (preventing friend proxy check-ins without unreliable indoor GPS).
 - **Roster Matching & Late Policy:**
   - ID on course roster -> status **`Approved`** automatically (`Present` or `Late`).
@@ -45,7 +46,7 @@ Core architectural principles:
 - **Dual-Tag Stream:** Students submit comments tagged as **`Question`** or **`Suggestion`**.
 - **Optional Peer Anonymity:** Students may toggle **"Post Anonymously to Peers"** (hides their name from fellow students while always recording verified `Student ID` and `Full Name` for the lecturer).
 - **Threaded 1-Level Replies & Resolution:** Peers or the lecturer can post 1-level replies; the lecturer can click **"Mark as Answer / Resolved"**, pin important items, hide/delete inappropriate comments, and students can upvote (`F('upvotes') + 1`).
-- **Seamless Live -> Offline Continuity:** Session Q&A displays a **`LIVE`** badge during class and remains open post-lecture with an **`OFFLINE`** badge for asynchronous homework and exam questions.
+- **Seamless Live -> Offline Continuity:** Session Q&A displays a **`LIVE`** badge during class and remains open post-lecture with an **`OFFLINE`** badge for asynchronous homework and exam questions. The projector shows pinned/upvoted items with author names and replies.
 
 ### Part 4: On-the-Spot (KISS) Polls
 - **Survey-Only Live Polling (No Quiz Grading):**
@@ -56,13 +57,14 @@ Core architectural principles:
 
 ### Part 5: ML Class Video & Transcript Summarizer
 - **Multi-Format Input:** Accepts lecture transcripts (`.vtt`, `.srt`, `.txt`), direct text paste, OR audio/video files (`.mp4`, `.m4a`, `.mp3`).
-- **Google Gemini API Exclusive (`gemini-3.5-flash-lite`):** Generates a structured 4-part summary: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+- **Google Gemini API Exclusive (default `gemini-3.5-flash-lite`, fallback `gemini-3.5-flash` → `gemini-3.1-flash-lite` on 503/429/404):** Generates a structured 4-part summary: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
 - **Draft & Publish Gate:** Generated output is saved as a **`DRAFT`** visible only to the lecturer for editing/review before clicking **"Publish to Students"**.
 
 ### Part 6: Deep LLM Homework Review & Peer Comparison
 - **Dual Student Submission:** Students submit either a **public GitHub repository URL** (fetched and filtered via GitHub REST API / shallow fetch) OR direct code/text/file upload.
-- **Batch Comparative Evaluation:** After submissions are collected, the lecturer triggers a **batch analysis** via Google Gemini API (`gemini-3.5-flash-lite`) across the class cohort.
-- **0–100 Numeric Grading & Qualitative Feedback:** Each submission receives a **`0–100` integer score**, a focused qualitative feedback paragraph (strengths, gaps, specific suggestions), and anonymized cohort standing.
+- **Batch Comparative Evaluation:** After submissions are collected, the lecturer triggers a **batch analysis** via Google Gemini API (same model chain as Part 5) across the class cohort.
+- **0–100 Numeric Grading & Qualitative Feedback:** Each submission receives a **`0–100` integer score**, a focused qualitative feedback paragraph (strengths, gaps, specific suggestions), and anonymized cohort standing. If the assignment document has no explicit rubric, Gemini derives a 100-point rubric first and applies it to all students; mistakes shared by 2+ students are flagged as class-wide ("most students in the class made the same mistake…").
+- **Deadlines & Management:** Optional future-only due date + time per assignment (late submissions blocked); lecturers can edit/delete assignments and attach PDF/PPTX instructions; students can delete and resubmit their own submission.
 - **Privacy Partitioning:** Students see only their own score, feedback, and anonymized comparative insights (e.g., approach percentages); lecturers see the full unmasked comparative cohort matrix.
 
 ---
@@ -92,7 +94,7 @@ To prevent scope creep and honor Ex2 constraints, the following are strictly **o
 | **7** | Software Design Document (SDD) | [sdd.md](./sdd.md) | Current Phase |
 | **8** | Engineering Design Document (EDD) | [edd.md](./edd.md) | Current Phase |
 | **9** | Test Plan & Test Descriptions (STP/STD) | [stp-std.md](./stp-std.md) | Current Phase |
-| **10** | Implemented & tested KISS Django + Docker app | `smartclass/` & `classroom/` | Next Phase (upon doc sign-off) |
+| **10** | Implemented & tested KISS Django + Docker app | `smartclass/` & `classroom/` | Implemented (35 `pytest` tests passing + 3 opt-in live-Gemini tests verified live, in Docker) |
 | **11** | Live 10-minute in-class demonstration | Deployed on GCP Cloud Run / Docker | Scheduled (~25/11/2026) |
 | **12** | Final conclusion & results summary | Updated in `README.md` / submission | Post-demo completion |
 
@@ -101,7 +103,7 @@ To prevent scope creep and honor Ex2 constraints, the following are strictly **o
 ## 5. Architecture & OOP Design Commitments
 
 - **Modular OOP Service Layer:** Domain logic is encapsulated into cohesive services separated from Django HTTP views: `RosterService`, `AttendanceTokenService`, `AttendanceRegistrationService`, `PhotoHeadcountService`, `SpreadsheetExportService`, `ClassroomInteractionService`, `GeminiAIService`, and `GitHubRepoService`.
-- **Target Deployment Topology:** Stateless Docker container (**GCP Cloud Run**) backed by managed **PostgreSQL 16** (**GCP Cloud SQL**) via `DATABASE_URL`; identical topology mirrored locally via Docker Compose (`python:3.12-slim` + `postgres:16`).
+- **Target Deployment Topology:** Stateless Docker container (**GCP Cloud Run**) backed by managed **PostgreSQL 16** (**GCP Cloud SQL, Private IP**, credentials via `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/`DB_PASSWORD` from Secret Manager); identical topology mirrored locally via Docker Compose (`python:3.12-slim` + `postgres:16`, `DATABASE_URL`).
 - **Standardized Error Contracts:** All JSON API errors return **RFC 9457 Problem Details** (`application/problem+json`).
 
 ---
@@ -110,7 +112,7 @@ To prevent scope creep and honor Ex2 constraints, the following are strictly **o
 
 | ID | Risk | Impact | Likelihood | Concrete Mitigation |
 | :--- | :--- | :--- | :--- | :--- |
-| **R-01** | Proxy QR check-in (sharing QR photo via messaging app) | Compromised attendance integrity | Medium | 15s HMAC rotating QR URL + `30s` total 1-bucket grace window + signed browser cookie locking 1 `Student ID` per device per session + **Photo Headcount vs. QR Check-in gap alert**. |
+| **R-01** | Proxy QR check-in (sharing QR photo via messaging app) | Compromised attendance integrity | Medium | 15s HMAC rotating QR URL + `30s` total 1-bucket grace window (`45s` for QR without saved identity) + signed browser cookie locking 1 `Student ID` per device per session + **Photo Headcount vs. QR Check-in gap alert**. |
 | **R-02** | Classroom photo occlusion / lighting reduces CV headcount accuracy | Under-counted students behind laptops/desks | Medium | Run `YOLOv8n`/`YOLO11n` ONNX container spike on real podium photos beforehand, expose confidence/manual-adjustment input beside the automatic integer count, and keep raw QR list unaffected. |
 | **R-03** | Concurrent HTTP burst (100+ students scanning/voting simultaneously) | Race conditions, duplicate check-ins/votes | High | PostgreSQL `UNIQUE` constraints (`(session, student_id)`, `(poll, student_id)`), `F()` atomic upvote/vote increments, and `psycopg 3` + Gunicorn multi-worker pool. |
 | **R-04** | Google Gemini API quota limit, network timeout, or large media payload | Summary or batch homework job fails mid-request | Medium | Explicit HTTP timeouts, file-size validation before upload, bounded retry with exponential backoff, and clean **RFC 9457 Problem Details (`503` / `504`)** reporting to the lecturer so jobs can be safely retried without corrupting partial state *(no synthetic fallback content)*. |

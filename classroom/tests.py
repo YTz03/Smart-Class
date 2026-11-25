@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import pathlib
 import tempfile
 import zipfile
@@ -1190,6 +1191,181 @@ def test_tc_ai_hw_02_and_03_batch_0_to_100_grading_and_privacy_isolation(setting
     assert "Noam Cohen" not in body_text
     assert "318920204" not in body_text
     assert "68" not in body_text
+
+
+@pytest.mark.django_db
+def test_tc_ai_hw_05_prompt_contains_rubric_and_shared_mistake_rules(settings):
+    prof = _create_lecturer("prof_hw5")
+    course, _ = _create_course_and_session(prof, "HW5")
+    hw = HomeworkAssignment.objects.create(
+        course=course, title="Algorithms Ex1", prompt="Solve Q1 and Q2."
+    )
+    for sid, name in (("318920105", "Dana Levi"), ("318920204", "Noam Cohen")):
+        HomeworkSubmission.objects.create(
+            assignment=hw,
+            student_id=sid,
+            student_name=name,
+            submission_type=HomeworkSubmission.SubmissionType.FILE_OR_TEXT,
+            code_content="def f(x): return x",
+        )
+
+    settings.GEMINI_API_KEY = "test-key"
+    mock_json = json.dumps(
+        {
+            "cohort_summary": "Both students made the same mistake on Q2.",
+            "reviews": [
+                {
+                    "student_id": "318920105",
+                    "score": 70,
+                    "qualitative_feedback": "Q2 wrong.",
+                    "anonymized_peer_insight": "Around the class average.",
+                },
+                {
+                    "student_id": "318920204",
+                    "score": 70,
+                    "qualitative_feedback": "Q2 wrong.",
+                    "anonymized_peer_insight": "Around the class average.",
+                },
+            ],
+        }
+    )
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = SimpleNamespace(text=mock_json)
+
+    with patch(
+        "classroom.services.gemini_ai.GeminiAIService._get_client",
+        return_value=mock_client,
+    ):
+        GeminiAIService.run_batch_homework_review(hw)
+
+    sent = mock_client.models.generate_content.call_args.kwargs["contents"]
+    sent_text = sent if isinstance(sent, str) else " ".join(str(p) for p in sent)
+
+    # Rubric derivation for assignments without explicit grading instructions
+    assert "derive a clear, structured 100-point grading rubric" in sent_text
+    assert "apply that exact same rubric to grade every student" in sent_text
+    # Shared-mistake (class-level) rules
+    assert "2 or more submissions in this batch actually made that mistake" in sent_text
+    assert "individual mistake/gap rather than claiming classmates made it" in sent_text
+    assert "shared class-wide mistakes vs. individual strengths/gaps" in sent_text
+    # Privacy rule and cohort summary instruction
+    assert "ZERO classmate names, student IDs, or repository URLs" in sent_text
+    assert "common shared mistakes per part in cohort_summary" in sent_text
+    # Both submissions are in the same batch prompt
+    assert "STUDENT_ID: 318920105" in sent_text
+    assert "STUDENT_ID: 318920204" in sent_text
+
+
+@pytest.mark.django_db
+@pytest.mark.skipif(
+    os.environ.get("RUN_LIVE_GEMINI") != "1" or not os.environ.get("GEMINI_API_KEY"),
+    reason="Opt-in live Gemini smoke test (set RUN_LIVE_GEMINI=1 and GEMINI_API_KEY).",
+)
+def test_live_gemini_batch_review_shared_vs_individual_mistakes(settings, capsys):
+    settings.GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+    prof = _create_lecturer("prof_live")
+    course, _ = _create_course_and_session(prof, "LIVE1")
+    hw = HomeworkAssignment.objects.create(
+        course=course,
+        title="Python Basics",
+        prompt=(
+            "Q1: write add(a, b) returning a+b. "
+            "Q2: write reverse(s) returning the string reversed. "
+            "Q3: write is_palindrome(s) returning True if s reads the same backwards."
+        ),
+    )
+    good_q1 = "def add(a, b):\n    return a + b\n"
+    good_q3 = "def is_palindrome(s):\n    return s == s[::-1]\n"
+    bad_q2 = "def reverse(s):\n    return s  # wrong: returns input unchanged\n"
+    good_q2 = "def reverse(s):\n    return s[::-1]\n"
+    bad_q3 = "def is_palindrome(s):\n    return False  # wrong: always False\n"
+    students = {
+        "318920105": ("Dana Levi", good_q1 + bad_q2 + good_q3),
+        "318920204": ("Noam Cohen", good_q1 + bad_q2 + good_q3),
+        "111222333": ("Yael Katz", good_q1 + good_q2 + bad_q3),
+    }
+    for sid, (name, code) in students.items():
+        HomeworkSubmission.objects.create(
+            assignment=hw,
+            student_id=sid,
+            student_name=name,
+            submission_type=HomeworkSubmission.SubmissionType.FILE_OR_TEXT,
+            code_content=code,
+        )
+
+    GeminiAIService.run_batch_homework_review(hw)
+
+    subs = {s.student_id: s for s in hw.submissions.all()}
+    with capsys.disabled():
+        for sid, s in subs.items():
+            print(f"\n[LIVE] {sid} score={s.score}\n  feedback: {s.qualitative_feedback}\n  peer: {s.anonymized_peer_insight}")
+        print(f"\n[LIVE] cohort_summary: {hw.cohort_summary}")
+
+    assert len(subs) == 3
+    for s in subs.values():
+        assert isinstance(s.score, int) and 0 <= s.score <= 100
+        assert s.qualitative_feedback.strip()
+        for other_name in ("Dana", "Noam", "Yael", "318920105", "318920204", "111222333"):
+            assert other_name not in s.anonymized_peer_insight
+    hw.refresh_from_db()
+    assert hw.cohort_summary["evaluated_count"] == 3
+
+
+def _assert_live_summary_draft(session, draft, label, elapsed, capsys):
+    with capsys.disabled():
+        print(f"\n[LIVE-SUMMARY:{label}] latency={elapsed:.2f}s")
+        print(f"  executive_summary: {draft['executive_summary']}")
+        print(f"  key_concepts: {draft['key_concepts']}")
+        print(f"  topic_timeline: {draft['topic_timeline']}")
+        print(f"  action_items: {draft['action_items']}")
+    assert draft["executive_summary"].strip()
+    assert draft["key_concepts"] and draft["topic_timeline"] and draft["action_items"]
+    assert "index" in json.dumps(draft).lower()
+    session.refresh_from_db()
+    assert session.summary_status == LectureSession.SummaryStatus.DRAFT
+    assert len(list(pathlib.Path(tempfile.gettempdir()).glob("smartclass_media_*"))) == 0
+    published = GeminiAIService.publish_session_summary(session)
+    assert published.summary_status == LectureSession.SummaryStatus.PUBLISHED
+
+
+@pytest.mark.django_db
+@pytest.mark.skipif(
+    os.environ.get("RUN_LIVE_GEMINI") != "1"
+    or not os.environ.get("GEMINI_API_KEY")
+    or not os.environ.get("LIVE_LECTURE_VTT"),
+    reason="Opt-in live Gemini test (RUN_LIVE_GEMINI=1, GEMINI_API_KEY, LIVE_LECTURE_VTT=<path>).",
+)
+def test_live_gemini_summary_from_vtt_transcript(settings, capsys):
+    import time
+
+    settings.GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+    prof = _create_lecturer("prof_live_vtt")
+    _, session = _create_course_and_session(prof, "LIVEVTT")
+    vtt_bytes = pathlib.Path(os.environ["LIVE_LECTURE_VTT"]).read_bytes()
+    upload = SimpleUploadedFile("lecture.vtt", vtt_bytes, content_type="text/vtt")
+    started = time.perf_counter()
+    draft = GeminiAIService.generate_session_summary_draft(session, uploaded_file=upload)
+    _assert_live_summary_draft(session, draft, "VTT", time.perf_counter() - started, capsys)
+
+
+@pytest.mark.django_db
+@pytest.mark.skipif(
+    os.environ.get("RUN_LIVE_GEMINI") != "1"
+    or not os.environ.get("GEMINI_API_KEY")
+    or not os.environ.get("LIVE_LECTURE_AUDIO"),
+    reason="Opt-in live Gemini test (RUN_LIVE_GEMINI=1, GEMINI_API_KEY, LIVE_LECTURE_AUDIO=<path .m4a>).",
+)
+def test_live_gemini_summary_from_audio_upload(settings, capsys):
+    import time
+
+    settings.GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+    prof = _create_lecturer("prof_live_audio")
+    _, session = _create_course_and_session(prof, "LIVEAUD")
+    audio_bytes = pathlib.Path(os.environ["LIVE_LECTURE_AUDIO"]).read_bytes()
+    upload = SimpleUploadedFile("lecture.m4a", audio_bytes, content_type="audio/mp4")
+    started = time.perf_counter()
+    draft = GeminiAIService.generate_session_summary_draft(session, uploaded_file=upload)
+    _assert_live_summary_draft(session, draft, "M4A", time.perf_counter() - started, capsys)
 
 
 # ---------------------------------------------------------------------------

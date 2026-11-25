@@ -115,10 +115,14 @@ classDiagram
         +int id
         +str title
         +str prompt
+        +str attachment_name
+        +int attachment_size
+        +str attachment_extracted_text
         +datetime due_at
         +str analysis_status
         +json cohort_summary
         +bool results_published
+        +is_past_due() bool
     }
 
     class HomeworkSubmission {
@@ -143,12 +147,12 @@ classDiagram
     class AttendanceTokenService {
         +compute_bucket(timestamp) int
         +generate_token_and_pin(session, bucket) tuple
-        +verify_token_or_pin(session, candidate, timestamp) tuple
+        +verify_token_or_pin(session, candidate, timestamp, extra_qr_grace) tuple
         +build_qr_svg(session, base_url) str
     }
 
     class AttendanceRegistrationService {
-        +register_check_in(session, student_id, student_name, candidate, device_hash) AttendanceRecord
+        +register_check_in(session, student_id, student_name, candidate, device_hash, timestamp, extra_qr_grace) AttendanceRecord
         +moderate_pending(record, approve, add_to_roster) AttendanceRecord
         +set_manual_status(session, student_id, student_name, status) AttendanceRecord
     }
@@ -227,7 +231,8 @@ Implemented in `AttendanceTokenService`:
    - Uses `hmac.compare_digest` to prevent timing attacks.
    - Matches token -> valid (`check_in_method = 'QR_SCAN'`).
    - Matches PIN -> valid (`check_in_method = 'MANUAL_PIN'`).
-   - Otherwise -> raises `TokenExpiredError` (`HTTP 401 Unauthorized`).
+    - Otherwise -> raises `TokenExpiredError` (`HTTP 401 Unauthorized`).
+4. **Extra QR Grace for Students Without Saved Identity (`45s` total):** `verify_token_or_pin(..., extra_qr_grace=True)` additionally checks $B_{\text{curr}} - 2$ for the QR token only (the PIN keeps the `30s` window). `api_checkin` sets `extra_qr_grace` when any of the following holds: the request body has `first_time_login`, the browser has no saved identity cookies (`smartclass_student_id` + `smartclass_student_name`), or the signed `smartclass_first_qr` cookie (value `<session_code>:<token>`, `max_age=120s`, set by `student_portal_view` when `/attend/<code>/?t=<token>` is opened without saved identity) matches the submitted token. The cookie is deleted after a successful check-in. This gives a first-time student time to type their Student ID + Full Name and click *Save ID* after scanning.
 
 ### 2.2 PostgreSQL Concurrency & Constraint Protection
 - **Roster Matching & Duplicate Attendance (`AttendanceRegistrationService`):**
@@ -263,7 +268,7 @@ sequenceDiagram
     participant PhotoSvc as :PhotoHeadcountService
     participant DB as :PostgreSQL16DB
 
-    Student->>View: POST /api/v1/sessions/{code}/checkin/<br/>{student_id, student_name, token_or_pin} + Cookie
+    Student->>View: POST /api/v1/sessions/{code}/checkin/<br/>{student_id, student_name, token_or_pin, first_time_login} + Cookie
     activate View
     View->>RegSvc: register_check_in(session, id, name, token, device_hash)
     activate RegSvc
@@ -362,7 +367,7 @@ sequenceDiagram
     participant API as :AIController
     participant GitSvc as :GitHubRepoService
     participant GeminiSvc as :GeminiAIService
-    participant GeminiAPI as ✨ Google Gemini 3.5 Flash-Lite
+    participant GeminiAPI as ✨ Google Gemini (3.5 Flash-Lite default + fallbacks)
     participant DB as :PostgreSQL16DB
 
     Lecturer->>API: POST /api/v1/sessions/{code}/summary/draft/ (transcript or audio/video)
@@ -405,6 +410,8 @@ stateDiagram-v2
         [*] --> Bucket_T : Every 15s (bucket = floor(epoch/15))
         Bucket_T --> GraceWindow_T_Minus_1 : 15s elapsed (New QR projected)
         GraceWindow_T_Minus_1 --> ExpiredToken : 30s elapsed
+        GraceWindow_T_Minus_1 --> QRExtraGrace_T_Minus_2 : 30s elapsed (QR only, no saved identity)
+        QRExtraGrace_T_Minus_2 --> ExpiredToken : 45s elapsed
     }
 
     ActiveSession --> ClosedSession : Lecturer closes session<br/>[Q&A switches LIVE -> OFFLINE]
@@ -426,20 +433,40 @@ All error responses strictly use **RFC 9457** `application/problem+json` (`type`
 | Method & Path | Auth | Purpose | Request Payload / Params | Success Response | Error Responses |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `POST /api/v1/courses/<id>/roster/import/` | Lecturer | Upload `.csv`/`.xlsx` course roster (`Student ID`, `Full Name`) | Multipart `file` | `200 OK` (`{imported, updated}`) | `400` Bad columns, `403` Not owner |
-| `GET /api/v1/sessions/<code>/live-state/` | Public (Token/Session) | Projector QR SVG, 4-digit PIN, countdown, roster counts, active poll, Q&A feed | `?student_id=<opt>` | `200 OK` JSON | `404 Not Found` |
-| `POST /api/v1/sessions/<code>/checkin/` | Student (ID+Name) | Register check-in via 15s QR token or 4-digit PIN | `{student_id, student_name, token}` | `201 Created` (sets device cookie) | `401` Expired token, `409` Device lock / Duplicate / Closed |
+| `GET /api/v1/sessions/<code>/live-state/` | Public (Token/Session) | Projector QR SVG, 4-digit PIN, countdown, roster counts, active poll, Q&A feed (each comment/reply carries `author_display` for the viewer and `public_author_display` for the projector) | `?student_id=<opt>` | `200 OK` JSON | `404 Not Found` |
+| `POST /api/v1/sessions/<code>/identify/` | Student (ID+Name) | Validate Israeli ID + Full Name, return roster access status and set signed identity cookies (empty body clears them) | `{student_id, student_name}` | `200 OK` (`{allowed, status, message}`) | `422` Invalid ID/name |
+| `POST /api/v1/sessions/<code>/checkin/` | Student (ID+Name) | Register check-in via 15s QR token or 4-digit PIN (QR gets `45s` when no saved identity) | `{student_id, student_name, token, first_time_login}` | `201 Created` (sets device cookie) | `401` Expired token, `409` Device lock / Duplicate / Closed |
 | `POST /api/v1/sessions/<code>/photo-headcount/` | Lecturer | Count people from 1 classroom photo (local OpenCV+YOLO) & discard photo | Multipart `photo` (or JSON `adjusted_count`) | `200 OK` (`{photo_headcount, gap}`) | `422` Unreadable image, `403` Forbidden |
 | `PATCH /api/v1/attendance/<record_id>/moderate/` | Lecturer | Approve/Reject `Pending` student or manually set `PRESENT`/`LATE`/`ABSENT` | `{action, status, add_to_roster}` | `200 OK` JSON | `403` Forbidden, `404` Not found |
 | `GET /api/v1/sessions/<code>/export/<csv\|xlsx>/` | Lecturer | Download single-lecture CSV (UTF-8-BOM) or `.xlsx` sheet + summary block | None | `200 OK` file attachment | `403` Forbidden, `404` Not found |
 | `GET /api/v1/courses/<id>/export-matrix/<csv\|xlsx>/` | Lecturer | Download full-course cumulative matrix + attendance `%` | None | `200 OK` file attachment | `403` Forbidden, `404` Not found |
 | `POST /api/v1/sessions/<code>/comments/` | Student (ID+Name) | Post tagged `QUESTION` or `SUGGESTION` (live or offline, optional peer anonymity) | `{student_id, student_name, category, body, is_anonymous_to_peers}` | `201 Created` | `422` Empty body |
 | `POST /api/v1/comments/<id>/replies/` | Student / Lecturer | Post 1-level reply to a Q&A thread | `{author_id, author_name, body, is_anonymous_to_peers}` | `201 Created` | `404` Not found, `422` Empty |
-| `POST /api/v1/comments/<id>/upvote/` | Public | Atomically increment Q&A upvote counter (`F('upvotes') + 1`) | None | `200 OK` (`{upvotes}`) | `404` Not found |
+| `POST /api/v1/comments/<id>/upvote/` | Student (ID+Name) | Atomically increment Q&A upvote counter (one upvote per student via `CommentUpvote`) | `{student_id}` | `200 OK` (`{upvotes}`) | `404` Not found |
 | `PATCH /api/v1/comments/<id>/moderate/` | Lecturer | Toggle `is_resolved`, `is_pinned`, or `is_hidden` | `{action}` | `200 OK` JSON | `403` Forbidden |
 | `POST /api/v1/sessions/<code>/polls/` | Lecturer | Launch preset or custom survey poll (closes any prior active poll) | `{preset_type, question, options[]}` | `201 Created` | `403`, `422` Invalid option count |
 | `POST /api/v1/polls/<id>/vote/` | Student (ID+Name) | Cast single vote and unlock live option breakdown | `{student_id, option_id}` | `201 Created` (percentages) | `409` Already voted / Closed |
-| `POST /api/v1/sessions/<code>/summary/draft/` | Lecturer | Generate editable 4-section draft summary via Gemini 3.5 Flash-Lite | Text/file (`.vtt/.srt/.txt/.mp4/.m4a/.mp3`) | `200 OK` (`{summary_status: "DRAFT", ...}`) | `422`, `503` Gemini unavailable |
+| `POST /api/v1/sessions/<code>/summary/draft/` | Lecturer | Generate editable 4-section draft summary via Gemini (default `gemini-3.5-flash-lite`, with fallback models) | Text/file (`.vtt/.srt/.txt/.mp4/.m4a/.mp3`) | `200 OK` (`{summary_status: "DRAFT", ...}`) | `422`, `503` Gemini unavailable |
 | `POST /api/v1/sessions/<code>/summary/publish/` | Lecturer | Save lecturer edits and publish summary to students | `{video_summary_draft}` | `200 OK` (`{summary_status: "PUBLISHED"}`) | `403`, `400` No draft |
 | `POST /api/v1/homework/<id>/submit/` | Student (ID+Name) | Submit public GitHub repo URL or code/file upload | `{student_id, student_name, github_url \| code_content}` | `201 Created` | `422` Missing URL/content |
-| `POST /api/v1/homework/<id>/analyze/` | Lecturer | Trigger batch comparative Gemini grading (`0–100`) & peer insights | None | `200 OK` (unmasked cohort matrix) | `403`, `503` Gemini unavailable |
+| `POST /api/v1/homework/<id>/analyze/` | Lecturer | Trigger batch comparative Gemini grading (`0–100`) & peer insights (auto-derived 100-point rubric when none is given; shared class-wide mistakes called out) | None | `200 OK` (unmasked cohort matrix) | `403`, `503` Gemini unavailable |
+| `GET /api/v1/courses/<id>/roster/` · `PATCH/DELETE /api/v1/courses/<id>/roster/<entry_id>/` · `POST /api/v1/courses/<id>/roster/clear/` | Lecturer | List, add, edit, delete roster entries or clear the roster (ID edit/delete cascades to attendance, homework, comments, replies, upvotes, votes) | `{student_id, full_name}` | `200 OK` / `201 Created` | `403`, `404`, `422` Invalid ID |
+| `POST /api/v1/sessions/<code>/attendance/manual/` | Lecturer | Manually mark a student `PRESENT`/`LATE`/`ABSENT` | `{student_id, student_name, status}` | `200 OK` | `403`, `422` |
+| `POST /api/v1/polls/<id>/close/` · `POST /api/v1/polls/<id>/launch/` · `POST /api/v1/polls/<id>/delete/` | Lecturer | Close an active poll, launch a prepared (pre-class) poll, or delete a poll | None | `200 OK` | `403`, `404` |
+| `POST /api/v1/sessions/<code>/summary/delete/` | Lecturer | Delete the draft or published summary | None | `200 OK` | `403`, `404` |
+| `POST /api/v1/homework/<id>/delete-submission/` | Student (ID+Name) | Delete own submission (before deadline) so it can be resubmitted | `{student_id}` | `200 OK` | `403` Past due / not enrolled, `404` |
+
+### 5.1 Web Routes (HTML, non-API)
+
+| Route | Audience | Purpose |
+| :--- | :--- | :--- |
+| `/accounts/login/`, `/accounts/logout/`, `/accounts/register/` | Lecturer | Login/logout; `register` returns `403` (accounts are admin-provisioned) |
+| `/management-dashboard/` | Administrator | Django admin (relocated from `/admin/`) |
+| `/lecturer/`, `/lecturer/courses/<id>/` (+ `delete/`, `sessions/create/`, `homework/create/`) | Lecturer | Dashboard, course/roster, session & homework creation |
+| `/lecturer/sessions/<code>/` (+ `toggle-status/`, `late-cutoff/`, `delete/`), `/session/<code>/projector/` | Lecturer | Session control center and projector view |
+| `/lecturer/homework/<id>/` (+ `attachment/`, `edit/`, `delete/`) | Lecturer | Cohort matrix, attachment replace, edit/delete assignment (future-only deadline) |
+| `/student/`, `/student/courses/<id>/` | Student | Two-level Student Hub (courses → lessons & homework) |
+| `/attend/<code>/?t=<token>`, `/s/<code>/` | Student | Session portal (QR landing / manual PIN) |
+| `/homework/<id>/student/`, `/homework/<id>/attachment/` | Student | Homework submission page and assignment document |
+| `/healthz/` | Ops | Liveness + DB check |
 | `GET /api/v1/homework/<id>/my-review/` | Student | View own `0–100` score, qualitative paragraph & anonymized peer note | `?student_id=<id>` | `200 OK` (strictly isolated) | `404` Not found |

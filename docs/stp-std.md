@@ -10,7 +10,7 @@
 ## 1. Software Test Plan (STP)
 
 ### 1.1 Test Scope & Execution Environment
-All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `postgres:16`)** environment so database constraints, `F()` SQL atomicity, bilingual UTF-8 encoding, and OpenCV/ONNX runtime dependencies are verified under production-identical conditions. Local host `.venv` and SQLite are never used.
+All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `postgres:16`)** environment so database constraints, `F()` SQL atomicity, bilingual UTF-8 encoding, and OpenCV/ONNX runtime dependencies are verified under production-identical conditions. Local host `.venv` and SQLite are never used. **Current status:** the full suite (`docker compose exec -T web pytest classroom/tests.py`) runs 38 tests: 35 pass by default and 3 opt-in live-Gemini tests (`TC-AI-SUM-LIVE`, `TC-AI-HW-05-LIVE`) are skipped unless `RUN_LIVE_GEMINI=1` (all 3 live tests passed against the real Gemini API on 2026-11-25).
 
 ### 1.2 Test Levels & Strategy
 1. **Unit & Service Tests:** Target individual domain models and pure services (`RosterService`, `AttendanceTokenService`, `PhotoHeadcountService`, `SpreadsheetExportService`, `GitHubRepoService`).
@@ -54,7 +54,8 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 - **Steps:**
   1. Generate token & 4-digit PIN at $T = 1500\text{ s}$ (bucket `100`) and render inline SVG QR.
   2. Verify at $T = 1505\text{ s}$ (same bucket), $T = 1520\text{ s}$ (bucket `101`, inside `30s` total grace window), and $T = 1535\text{ s}$ (bucket `102`, expired).
-- **Expected Result:** SVG contains valid `<svg` XML referencing `/attend/<code>/?t=`; steps at `1505s` and `1520s` validate (`QR_SCAN` / `MANUAL_PIN`); step at `1535s` rejects with `401 Unauthorized`.
+  3. Verify the first-time-student rule: at $T = 1535\text{ s}$ the QR token validates with `extra_qr_grace=True` (`45s` total) while $T = 1550\text{ s}$ (bucket `103`) is still expired; then run the end-to-end flow `GET /attend/<code>/?t=<token>` (sets `smartclass_first_qr`) → `POST /identify/` → `POST /checkin/` at bucket `102` with `first_time_login=true`.
+- **Expected Result:** SVG contains valid `<svg` XML referencing `/attend/<code>/?t=`; steps at `1505s` and `1520s` validate (`QR_SCAN` / `MANUAL_PIN`); step at `1535s` rejects with `401 Unauthorized` for a returning student (and for the PIN); the first-time QR flow at `1535s` succeeds with `201 Created` (`check_in_method = QR_SCAN`) and `1550s` still fails.
 
 #### `TC-ATT-02`: Roster Matching by `Student ID` & `Pending (Not on Roster)` Queue
 - **Target Classes & Methods:** `RosterService.find_by_student_id()`, `AttendanceRegistrationService.register_check_in()`, `moderate_pending()`
@@ -119,9 +120,9 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 
 #### `TC-QA-02`: 1-Level Replies, Lecturer Resolution, Pinning & Concurrent Upvotes
 - **Target Classes & Methods:** `CommentReply`, `ClassroomInteractionService.post_reply()`, `upvote_comment()`, `toggle_resolve()`
-- **Verifies:** `REQ-QA-02`, `REQ-NFR-01`, `UC-04`
-- **Steps:** Post peer and lecturer 1-level replies; click *"Mark as Answer / Resolved"* and Pin; fire 25 concurrent upvote requests via `ThreadPoolExecutor`.
-- **Expected Result:** Replies link cleanly under parent `Comment`; `is_resolved` and `is_pinned` update; `upvotes == 25` with zero lost increments.
+- **Verifies:** `REQ-QA-02`, `REQ-QA-04`, `REQ-NFR-01`, `UC-04`
+- **Steps:** Post peer and lecturer 1-level replies; click *"Mark as Answer / Resolved"* and Pin; fire 25 concurrent upvote requests via `ThreadPoolExecutor`; fetch live-state and the projector page after a non-anonymous comment with a reply.
+- **Expected Result:** Replies link cleanly under parent `Comment`; `is_resolved` and `is_pinned` update; `upvotes == 25` with zero lost increments; comments and replies expose `public_author_display` (real name when non-anonymous) and the projector page renders them.
 
 #### `TC-QA-03`: Seamless `LIVE` -> `OFFLINE` Continuity After Session Closure
 - **Target Classes & Methods:** `LectureSession.status`, `ClassroomInteractionService.post_comment()`
@@ -165,6 +166,12 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 - **Steps:** Generate draft (`summary_status="DRAFT"`), query student session endpoint before publishing, edit draft text and call `/summary/publish/`, then re-query student endpoint.
 - **Expected Result:** Student endpoint hides unapproved `DRAFT` summary; after publishing (`summary_status="PUBLISHED"`), student endpoint renders the lecturer-edited 4-part summary.
 
+#### `TC-AI-SUM-LIVE` (`test_live_gemini_summary_from_vtt_transcript` & `test_live_gemini_summary_from_audio_upload`): Opt-in Live Gemini Summary Smoke Tests
+- **Target Classes & Methods:** `GeminiAIService.generate_session_summary_draft()`, `publish_session_summary()` against the real Gemini API
+- **Verifies:** `REQ-AI-SUM-01`, `REQ-AI-SUM-02`, `REQ-AI-SUM-03`, `REQ-NFR-04`
+- **Run:** `docker compose exec -T -e RUN_LIVE_GEMINI=1 -e LIVE_LECTURE_VTT=<vtt_path> -e LIVE_LECTURE_AUDIO=<m4a_path> web pytest classroom/tests.py -k live_gemini_summary -s` (skipped unless env vars are set).
+- **Expected Result:** Both `.vtt` transcript (`21.54 s`) and `.m4a` audio (`12.94 s`, 225 KB) uploads generate all 4 structured JSON sections grounded in the lecture content, save as `DRAFT`, leave zero `smartclass_media_*` temp files on disk, and publish cleanly to `PUBLISHED` (verified live on 2026-11-25 — see `tools.md` §3.2).
+
 #### `TC-AI-HW-01`: Dual Homework Submission (GitHub URL Validation & Direct Upload)
 - **Target Classes & Methods:** `HomeworkSubmission`, `GitHubRepoService.fetch_public_repo_sources()`
 - **Verifies:** `REQ-AI-HW-01`, `UC-07`
@@ -176,6 +183,35 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 - **Verifies:** `REQ-AI-HW-02`, `REQ-AI-HW-03`, `UC-07`
 - **Steps:** Trigger `/api/v1/homework/<id>/analyze/` for cohort submissions (asserting `0 <= score <= 100`, qualitative feedback paragraph, and anonymized peer note returned). Request student review endpoint for Student A and lecturer matrix endpoint for the teacher.
 - **Expected Result:** Each evaluated `HomeworkSubmission` holds integer `score` in `[0, 100]`, qualitative paragraph, and anonymized peer insight; Student A response includes *only* Student A's score/feedback/anonymized cohort context and contains **zero classmate names, IDs, GitHub URLs, or code**; Lecturer response contains the complete unmasked cohort matrix.
+
+#### `TC-AI-HW-05` (`test_tc_ai_hw_05_prompt_contains_rubric_and_shared_mistake_rules`): Batch Prompt Contains Rubric & Shared-Mistake Rules
+- **Target Classes & Methods:** `GeminiAIService.run_batch_homework_review()`
+- **Verifies:** `REQ-AI-HW-05`
+- **Steps:** Run a batch review with a mocked Gemini client and capture the `contents` sent to `generate_content`.
+- **Expected Result:** The prompt includes the rubric-derivation rule (100-point rubric applied to every student), the "2 or more submissions" shared-mistake rule, the individual-mistake rule, the privacy rule (no names/IDs/URLs in peer insights), the `cohort_summary` instruction, and every submission's `STUDENT_ID`. *(Deterministic; verifies the prompt, not the model's behavior.)*
+
+#### `TC-AI-HW-05-LIVE` (`test_live_gemini_batch_review_shared_vs_individual_mistakes`): Opt-in Live Gemini Smoke Test
+- **Target Classes & Methods:** `GeminiAIService.run_batch_homework_review()` against the real Gemini API
+- **Verifies:** `REQ-AI-HW-02`, `REQ-AI-HW-05`
+- **Run:** `docker compose exec -T -e RUN_LIVE_GEMINI=1 web pytest classroom/tests.py -k live_gemini -s` (skipped unless `RUN_LIVE_GEMINI=1` and `GEMINI_API_KEY` are set).
+- **Steps:** Assignment without an explicit rubric; 3 students — two with the identical Q2 mistake, one with a unique Q3 mistake.
+- **Expected Result:** Every student gets an integer score in `[0, 100]` and feedback; no peer insight contains any student name/ID; `evaluated_count == 3`. Shared vs. individual wording is reviewed manually from the printed output (last run: correct — see `tools.md` §3.2).
+
+---
+
+### 2.5b Student Hub & Homework Deadlines (`student_hub_view`, `student_course_detail_view`, `HomeworkAssignment.is_past_due`)
+
+#### `TC-HUB-01` (`test_tc_student_hub_two_level_courses_lessons_and_homework`): Two-Level Student Hub
+- **Target Classes & Methods:** `student_hub_view`, `student_course_detail_view`, `RosterService.find_by_student_id()`
+- **Verifies:** `REQ-HUB-01`, `REQ-CORE-03`
+- **Steps:** Submit an invalid ID at `/student/` (rejected), identify a roster student, open the course page, and verify course visibility.
+- **Expected Result:** Invalid Israeli IDs are rejected; the hub lists only the student's courses (e.g. `HUB1`, never the unrelated `HUB2`) with live/closed lessons, published summaries and homework.
+
+#### `TC-HW-DEADLINE-01` (`test_tc_hw_deadline_edit_and_delete`): Future-Only Deadline, Edit/Delete & Submission Delete
+- **Target Classes & Methods:** `create_homework_view`, `edit_homework_view`, `delete_homework_view`, `HomeworkAssignment.is_past_due()`
+- **Verifies:** `REQ-AI-HW-04`
+- **Steps:** Create an assignment with a future due date (default time `23:59`), one with a past due date (rejected), and one with `no_deadline` set (stored as no deadline); then edit and delete assignments as the owning lecturer (and attempt it as another lecturer).
+- **Expected Result:** Past deadlines are rejected (`Deadline must be in the future.`); `no_deadline` stores `due_at = None`; edit/delete succeed only for the owner. Past-due blocking of student submissions and submission deletion is enforced in `student_homework_view` / `api_delete_homework_submission` via `HomeworkAssignment.is_past_due`.
 
 ---
 
@@ -192,7 +228,7 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 | Foundation | `REQ-CORE-01` | Multi-teacher Django auth & course ownership | `UC-01` | Auth & Controllers | `LecturerUser`, `Course` | `TC-CORE-01` |
 | Foundation | `REQ-CORE-02` | CSV/XLSX roster upload (`Student ID`, `Full Name`) | `UC-01` | `RosterService` | `RosterService.import_roster_file()`, `CourseRosterEntry` | `TC-CORE-02` |
 | Foundation | `REQ-CORE-03` | Passwordless Student `ID + Full Name` entry | `UC-02`..`07` | Registration & Interactions | `AttendanceRegistrationService`, `ClassroomInteractionService` | `TC-CORE-03` |
-| Part 1 | `REQ-ATT-01` | 15s HMAC QR SVG + corner 4-digit PIN (`30s` grace) | `UC-02` | `AttendanceTokenService` | `AttendanceTokenService.generate_token_and_pin()`, `verify_token_or_pin()` | `TC-ATT-01` |
+| Part 1 | `REQ-ATT-01` | 15s HMAC QR SVG + corner 4-digit PIN (`30s` grace; QR `45s` without saved identity) | `UC-02` | `AttendanceTokenService` | `AttendanceTokenService.generate_token_and_pin()`, `verify_token_or_pin()` | `TC-ATT-01` |
 | Part 1 | `REQ-ATT-02` | ID roster match & `Pending (Not on Roster)` moderation | `UC-02` | `RosterService`, `AttendanceRegistrationService` | `RosterService.find_by_student_id()`, `moderate_pending()` | `TC-ATT-02` |
 | Part 1 | `REQ-ATT-03` | Signed device cookie anti-cheat (`409` lock) | `UC-02` | `AttendanceRegistrationService` | `AttendanceRegistrationService.register_check_in()`, `AttendanceRecord` | `TC-ATT-03` |
 | Part 1 | `REQ-ATT-04` | Configurable late cutoff & manual status toggles | `UC-02`, `UC-03` | `AttendanceRegistrationService` | `LectureSession.late_cutoff_minutes`, `set_manual_status()` | `TC-ATT-04` |
@@ -203,15 +239,19 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 | Part 3 | `REQ-QA-01` | `Question`/`Suggestion` tags & peer anonymity | `UC-04` | `ClassroomInteractionService` | `Comment.visible_author()`, `post_comment()` | `TC-QA-01` |
 | Part 3 | `REQ-QA-02` | 1-level replies, resolve/pin & atomic `F()` upvotes | `UC-04` | `ClassroomInteractionService` | `CommentReply`, `post_reply()`, `upvote_comment()`, `toggle_resolve()` | `TC-QA-02` |
 | Part 3 | `REQ-QA-03` | Seamless `LIVE` to `OFFLINE` Q&A persistence | `UC-04` | `ClassroomInteractionService` | `LectureSession.is_active()`, `post_comment()` | `TC-QA-03` |
+| Part 3 | `REQ-QA-04` | Projector shows author names & replies | `UC-04` | `ClassroomInteractionService` | `public_author_display` in `serialize_comments`/live-state, `projector.html` | `TC-QA-02` |
 | Part 4 | `REQ-POLL-01` | Preset & custom `2–5` option survey polls | `UC-05` | `ClassroomInteractionService` | `Poll`, `PollOption`, `launch_poll()` | `TC-POLL-01` |
 | Part 4 | `REQ-POLL-02` | Sequential active poll & Session Poll History | `UC-05` | `ClassroomInteractionService` | `ClassroomInteractionService.launch_poll()`, `Poll` | `TC-POLL-02` |
 | Part 4 | `REQ-POLL-03` | Blind pre-vote results & single-vote constraint | `UC-05` | `ClassroomInteractionService` | `PollVote`, `cast_vote()` | `TC-POLL-03` |
-| Part 5 | `REQ-AI-SUM-01` | Multi-format `.vtt`/`.srt`/`.txt`/paste/video input | `UC-06` | `GeminiAIService` | `GeminiAIService.generate_session_summary_draft()` | `TC-AI-SUM-01` |
-| Part 5 | `REQ-AI-SUM-02` | Gemini-only 4-part summary, temp cleanup & `503` error | `UC-06` | `GeminiAIService` | `GeminiAIService.generate_session_summary_draft()` | `TC-AI-SUM-02` |
+| Part 5 | `REQ-AI-SUM-01` | Multi-format `.vtt`/`.srt`/`.txt`/paste/video input | `UC-06` | `GeminiAIService` | `GeminiAIService.generate_session_summary_draft()` | `TC-AI-SUM-01`, `TC-AI-SUM-LIVE` |
+| Part 5 | `REQ-AI-SUM-02` | Gemini-only 4-part summary, temp cleanup & `503` error | `UC-06` | `GeminiAIService` | `GeminiAIService.generate_session_summary_draft()` | `TC-AI-SUM-02`, `TC-AI-SUM-LIVE` |
 | Part 5 | `REQ-AI-SUM-03` | Draft review/edit & explicit publish gate | `UC-06` | `GeminiAIService` | `GeminiAIService.publish_session_summary()`, `LectureSession.summary_status` | `TC-AI-SUM-03` |
 | Part 6 | `REQ-AI-HW-01` | Public GitHub repo URL & code/file submission | `UC-07` | `GitHubRepoService` | `HomeworkSubmission`, `GitHubRepoService.fetch_public_repo_sources()` | `TC-AI-HW-01` |
 | Part 6 | `REQ-AI-HW-02` | Gemini batch comparative `0–100` score & feedback | `UC-07` | `GeminiAIService` | `GeminiAIService.run_batch_homework_review()`, `HomeworkAssignment` | `TC-AI-HW-02` |
 | Part 6 | `REQ-AI-HW-03` | Student privacy isolation vs. Lecturer cohort matrix | `UC-07` | `GeminiAIService` | `HomeworkSubmission`, `HomeworkController` | `TC-AI-HW-03` |
+| Part 6 | `REQ-AI-HW-04` | Future-only deadlines, edit/delete, submission delete | `UC-07` | Homework views | `HomeworkAssignment.is_past_due()`, `edit_homework_view`, `api_delete_homework_submission` | `TC-HW-DEADLINE-01` |
+| Part 6 | `REQ-AI-HW-05` | Auto-derived rubric & class-wide shared-mistake feedback | `UC-07` | `GeminiAIService` | `run_batch_homework_review()` prompt + `HomeworkBatchReviewSchema` | `TC-AI-HW-05` (prompt) + `TC-AI-HW-05-LIVE` (opt-in live) |
+| Hub | `REQ-HUB-01` | Two-level Student Hub | `UC-02`..`07` | Student views | `student_hub_view`, `student_course_detail_view` | `TC-HUB-01` |
 | NFRs | `REQ-NFR-01` | Classroom concurrency & `<300ms` latency | All | PostgreSQL + ORM | `UniqueConstraint`, `F()` atomic updates | `TC-NFR-01` |
 | NFRs | `REQ-NFR-02` | Bilingual Hebrew/English UTF-8 & BOM support | All | Templates & `SpreadsheetExportService` | `csv` UTF-8-BOM, `openpyxl` `.xlsx` | `TC-NFR-01` |
 | NFRs | `REQ-NFR-03` | Container-only Docker & GCP Cloud Run portability | All | Runtime Container | 12-factor env config (`DATABASE_URL`, `postgres:16`) | `TC-NFR-02` |
