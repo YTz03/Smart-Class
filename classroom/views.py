@@ -79,6 +79,7 @@ def _handle_api_error(exc: SmartClassError, request) -> JsonResponse:
 
 STUDENT_COOKIE_NAME = "smartclass_student_id"
 STUDENT_NAME_COOKIE_NAME = "smartclass_student_name"
+STUDENT_FIRST_QR_COOKIE = "smartclass_first_qr"
 
 
 def _set_student_cookie(
@@ -1036,7 +1037,8 @@ def student_portal_view(request, code: str):
     )
     token = request.GET.get("t", "").strip()
     saved_sid, saved_sname = _get_saved_student_identity(request)
-    return render(
+    is_first_time_login = not bool(saved_sid and saved_sname)
+    resp = render(
         request,
         "classroom/student_portal.html",
         {
@@ -1045,8 +1047,18 @@ def student_portal_view(request, code: str):
             "prefill_token": token,
             "saved_student_id": saved_sid,
             "saved_student_name": saved_sname,
+            "is_first_time_login": is_first_time_login,
         },
     )
+    if token and is_first_time_login:
+        resp.set_signed_cookie(
+            STUDENT_FIRST_QR_COOKIE,
+            f"{session.session_code}:{token}",
+            httponly=True,
+            samesite="Lax",
+            max_age=120,
+        )
+    return resp
 
 
 @never_cache
@@ -1454,12 +1466,30 @@ def api_checkin(request, code: str):
         )
         raw_cookie = existing_cookie or secrets.token_urlsafe(24)
 
+        saved_sid, saved_sname = _get_saved_student_identity(request)
+        try:
+            first_qr_cookie = str(
+                request.get_signed_cookie(STUDENT_FIRST_QR_COOKIE, default="")
+            ).strip()
+        except BadSignature:
+            first_qr_cookie = ""
+        cleaned_candidate = str(candidate or "").strip()
+        extra_qr_grace = (
+            bool(data.get("first_time_login"))
+            or (not (saved_sid and saved_sname))
+            or (
+                bool(cleaned_candidate)
+                and first_qr_cookie == f"{session.session_code}:{cleaned_candidate}"
+            )
+        )
+
         record = AttendanceRegistrationService.register_check_in(
             session=session,
             student_id=student_id,
             student_name=student_name,
             candidate_token=candidate,
             device_cookie_id=raw_cookie,
+            extra_qr_grace=extra_qr_grace,
         )
         resp = JsonResponse(
             {
@@ -1489,6 +1519,8 @@ def api_checkin(request, code: str):
             _set_student_cookie(
                 resp, record.student_id, student_name=record.student_name
             )
+        if STUDENT_FIRST_QR_COOKIE in request.COOKIES:
+            resp.delete_cookie(STUDENT_FIRST_QR_COOKIE)
         return resp
     except SmartClassError as exc:
         return _handle_api_error(exc, request)

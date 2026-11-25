@@ -10,6 +10,8 @@ from classroom.models import AttendanceRecord, LectureSession
 
 class AttendanceTokenService:
     BUCKET_SECONDS = 15
+    QR_GRACE_BUCKETS = 1
+    PIN_GRACE_BUCKETS = 1
 
     @classmethod
     def compute_bucket(cls, timestamp: float | None = None) -> int:
@@ -40,6 +42,7 @@ class AttendanceTokenService:
         session: LectureSession,
         candidate: str,
         timestamp: float | None = None,
+        extra_qr_grace: bool = False,
     ) -> tuple[bool, str | None]:
         cleaned = str(candidate or "").strip()
         if not cleaned:
@@ -47,11 +50,20 @@ class AttendanceTokenService:
         curr_bucket = cls.compute_bucket(timestamp)
         cleaned_lower = cleaned.lower()
 
-        for b in (curr_bucket, curr_bucket - 1):
+        qr_grace_buckets = cls.QR_GRACE_BUCKETS + (1 if extra_qr_grace else 0)
+        max_offset = max(qr_grace_buckets, cls.PIN_GRACE_BUCKETS)
+        for offset in range(max_offset + 1):
+            b = curr_bucket - offset
+            if b < 0:
+                continue
             expected_token, expected_pin = cls.generate_token_and_pin(session, bucket=b)
-            if hmac.compare_digest(cleaned_lower, expected_token):
+            if offset <= qr_grace_buckets and hmac.compare_digest(
+                cleaned_lower, expected_token
+            ):
                 return True, AttendanceRecord.CheckInMethod.QR_SCAN
-            if hmac.compare_digest(cleaned, expected_pin):
+            if offset <= cls.PIN_GRACE_BUCKETS and hmac.compare_digest(
+                cleaned, expected_pin
+            ):
                 return True, AttendanceRecord.CheckInMethod.MANUAL_PIN
         return False, None
 

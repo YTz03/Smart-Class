@@ -34,6 +34,7 @@ class AttendanceRegistrationService:
         candidate_token: str,
         device_cookie_id: str = "",
         timestamp: float | None = None,
+        extra_qr_grace: bool = False,
     ) -> AttendanceRecord:
         sid, name = StudentIdentityValidator.validate_id_and_name(
             student_id, student_name
@@ -45,7 +46,10 @@ class AttendanceRegistrationService:
             )
 
         is_valid, method = AttendanceTokenService.verify_token_or_pin(
-            session, candidate_token, timestamp=timestamp
+            session,
+            candidate_token,
+            timestamp=timestamp,
+            extra_qr_grace=extra_qr_grace,
         )
         if not is_valid or method is None:
             raise TokenExpiredError(

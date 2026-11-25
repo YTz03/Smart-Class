@@ -243,7 +243,7 @@ def test_tc_att_01_rolling_15s_qr_pin_and_grace_window():
     # 1505s -> bucket 100 (same bucket)
     ok1, m1 = AttendanceTokenService.verify_token_or_pin(session, token_b100, timestamp=1505)
     ok2, m2 = AttendanceTokenService.verify_token_or_pin(session, pin_b100, timestamp=1520)  # bucket 101 grace
-    # 1535s -> bucket 102 (expired)
+    # 1535s -> bucket 102 (expired for standard check-in)
     ok3, _ = AttendanceTokenService.verify_token_or_pin(session, token_b100, timestamp=1535)
     assert (ok1, m1) == (True, AttendanceRecord.CheckInMethod.QR_SCAN)
     assert (ok2, m2) == (True, AttendanceRecord.CheckInMethod.MANUAL_PIN)
@@ -276,6 +276,49 @@ def test_tc_att_01_rolling_15s_qr_pin_and_grace_window():
     attend_html = attend_res.content.decode("utf-8")
     assert f'value="{token_b100}"' in attend_html
     assert "if (tokenEl.value.trim()) {\n  submitCheckIn();\n}" in attend_html
+
+    # First-time student (no saved cookies) gets an extra 15s grace window (bucket - 2) for QR scan
+    ok_extra, m_extra = AttendanceTokenService.verify_token_or_pin(
+        session, token_b100, timestamp=1535, extra_qr_grace=True
+    )
+    ok_too_late, _ = AttendanceTokenService.verify_token_or_pin(
+        session, token_b100, timestamp=1550, extra_qr_grace=True
+    )
+    assert (ok_extra, m_extra) == (True, AttendanceRecord.CheckInMethod.QR_SCAN)
+    assert ok_too_late is False
+
+    # End-to-end first-time student flow: GET /attend/?t=... (sets first_qr cookie) ->
+    # POST /identify/ (saves ID & Name cookies) -> POST /checkin/ at +35s (bucket + 2)
+    from unittest.mock import patch
+
+    first_time_client = Client()
+    with patch("classroom.services.attendance_token.time.time", return_value=1505.0):
+        qr_res = first_time_client.get(f"/attend/{session.session_code}/?t={token_b100}")
+        assert qr_res.status_code == 200
+        assert "smartclass_first_qr" in qr_res.cookies
+
+    with patch("classroom.services.attendance_token.time.time", return_value=1535.0):
+        id_res = first_time_client.post(
+            f"/api/v1/sessions/{session.session_code}/identify/",
+            data=json.dumps({"student_id": "318920204", "student_name": "Noam Cohen"}),
+            content_type="application/json",
+        )
+        assert id_res.status_code == 200
+
+        checkin_res = first_time_client.post(
+            f"/api/v1/sessions/{session.session_code}/checkin/",
+            data=json.dumps(
+                {
+                    "student_id": "318920204",
+                    "student_name": "Noam Cohen",
+                    "token": token_b100,
+                    "first_time_login": True,
+                }
+            ),
+            content_type="application/json",
+        )
+        assert checkin_res.status_code == 201
+        assert checkin_res.json()["check_in_method"] == AttendanceRecord.CheckInMethod.QR_SCAN
 
 
 @pytest.mark.django_db
@@ -645,9 +688,15 @@ def test_tc_qa_02_replies_resolution_pin_and_concurrent_upvotes():
     assert c_state_voted["has_upvoted"] is True
     assert c_state_other["has_upvoted"] is False
 
-    # Verify projector filters out resolved unless pinned, and session console renders ✓, 📌, Delete
+    # Verify projector filters out resolved unless pinned, shows public author names & replies, and session console renders ✓, 📌, Delete
+    lec_state_comment = prof_client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()["comments"][0]
+    assert lec_state_comment["public_author_display"] == "Dana Levi"
+    assert lec_state_comment["replies"][0]["public_author_display"]
+
     proj_html = prof_client.get(f"/session/{session.session_code}/projector/").content.decode("utf-8")
     assert "!c.is_resolved || c.is_pinned" in proj_html
+    assert "public_author_display" in proj_html
+    assert "c.replies" in proj_html
     assert "📌 Pinned" in proj_html
     assert "✓ Answered" in proj_html
 

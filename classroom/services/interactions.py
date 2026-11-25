@@ -178,6 +178,7 @@ class ClassroomInteractionService:
                 "category": c.category,
                 "body": c.body,
                 "author_display": c.visible_author(for_lecturer=viewer_is_lecturer),
+                "public_author_display": c.visible_author(for_lecturer=False),
                 "is_anonymous_to_peers": c.is_anonymous_to_peers,
                 "is_pinned": c.is_pinned,
                 "is_resolved": c.is_resolved,
@@ -191,6 +192,7 @@ class ClassroomInteractionService:
                         "author_display": r.visible_author(
                             for_lecturer=viewer_is_lecturer
                         ),
+                        "public_author_display": r.visible_author(for_lecturer=False),
                         "body": r.body,
                         "created_at": r.created_at.isoformat(),
                     }

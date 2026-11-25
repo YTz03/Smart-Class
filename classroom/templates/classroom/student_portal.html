@@ -150,6 +150,7 @@ const identityMsgEl = document.getElementById("identity-form-msg");
 
 const tokenEl = document.getElementById("checkin-token");
 let autoCheckInDone = false;
+let recentCheckInUntil = 0;
 
 let activeStudentId = "";
 let activeStudentName = "";
@@ -192,6 +193,7 @@ function getActiveIdentity() {
 
 const initialSid = (COOKIE_SID || localStorage.getItem("smartclass_student_id") || "").trim();
 const initialName = (COOKIE_NAME || localStorage.getItem("smartclass_student_name") || "").trim();
+const isFirstTimeLogin = !(initialSid && initialName);
 if (initialSid && initialName) {
   saveIdentityLocally(initialSid, initialName);
   renderIdentityMode(true);
@@ -243,16 +245,18 @@ async function submitCheckIn() {
       student_id: sid,
       student_name: sname,
       token,
+      first_time_login: isFirstTimeLogin,
     }),
   });
   const data = await res.json();
   if (res.ok) {
     autoCheckInDone = true;
+    recentCheckInUntil = Date.now() + 10000;
     saveIdentityLocally(data.student_id || sid, data.student_name || sname);
     renderIdentityMode(true);
     msg.className = "mt-3 alert alert-success";
     const note = data.not_on_roster ? " (Pending lecturer roster approval)" : "";
-    msg.textContent = `Checked in as ${data.status}${note}.`;
+    msg.textContent = `Checked in successfully! (Status: ${data.status}${note}).`;
     if (window.history && window.history.replaceState) {
       window.history.replaceState({}, "", window.location.pathname);
     }
@@ -396,12 +400,21 @@ async function refreshStudent() {
     if (checkinInfo.checked_in) {
       checkinFormWrap.classList.add("d-none");
       checkinDoneView.classList.remove("d-none");
+      const showFreshSuccess = Date.now() < recentCheckInUntil;
       if (checkinInfo.approval_status === "PENDING") {
         if (checkinDoneAlert) checkinDoneAlert.className = "alert alert-info mb-0 d-flex align-items-center gap-2";
-        if (checkinDoneText) checkinDoneText.textContent = `You are already checked in for this lesson (Status: ${checkinInfo.status} — awaiting lecturer approval).`;
+        if (checkinDoneText) {
+          checkinDoneText.textContent = showFreshSuccess
+            ? `Checked in successfully! (Status: ${checkinInfo.status} — awaiting lecturer approval).`
+            : `You are already checked in for this lesson (Status: ${checkinInfo.status} — awaiting lecturer approval).`;
+        }
       } else {
         if (checkinDoneAlert) checkinDoneAlert.className = "alert alert-success mb-0 d-flex align-items-center gap-2";
-        if (checkinDoneText) checkinDoneText.textContent = `You are already checked in for this lesson (Status: ${checkinInfo.status}).`;
+        if (checkinDoneText) {
+          checkinDoneText.textContent = showFreshSuccess
+            ? `Checked in successfully! (Status: ${checkinInfo.status}).`
+            : `You are already checked in for this lesson (Status: ${checkinInfo.status}).`;
+        }
       }
     } else {
       checkinDoneView.classList.add("d-none");

@@ -190,7 +190,9 @@ async function pollProjector() {
   const visibleComments = (data.comments || []).filter(c => !c.is_resolved || c.is_pinned).slice(0, 5);
   visibleComments.forEach(c => {
     const item = document.createElement("div");
-    item.className = "p-3 proj-qa-item d-flex justify-content-between align-items-start gap-2";
+    item.className = "p-3 proj-qa-item";
+    const headerRow = document.createElement("div");
+    headerRow.className = "d-flex justify-content-between align-items-start gap-2";
     const left = document.createElement("div");
     left.dir = "auto";
     if (c.is_pinned) {
@@ -208,14 +210,36 @@ async function pollProjector() {
     const tag = document.createElement("span");
     tag.className = c.category === "QUESTION" ? "badge bg-info text-dark me-2" : "badge bg-secondary me-2";
     tag.textContent = c.category;
-    const txt = document.createElement("span");
-    txt.className = "fs-6";
+    const author = document.createElement("span");
+    author.className = "small text-info fw-semibold me-2";
+    author.textContent = c.public_author_display || c.author_display;
+    const txt = document.createElement("div");
+    txt.className = "fs-6 mt-1";
     txt.textContent = c.body;
-    left.append(tag, txt);
+    left.append(tag, author, txt);
     const votes = document.createElement("span");
     votes.className = "badge bg-primary rounded-pill font-mono";
     votes.textContent = `+${c.upvotes}`;
-    item.append(left, votes);
+    headerRow.append(left, votes);
+    item.appendChild(headerRow);
+
+    if (c.replies && c.replies.length > 0) {
+      const repWrap = document.createElement("div");
+      repWrap.className = "mt-2 ps-3 border-start border-info border-opacity-50 vstack gap-1";
+      c.replies.forEach(rep => {
+        const repRow = document.createElement("div");
+        repRow.className = "small text-light text-opacity-90";
+        repRow.dir = "auto";
+        const repAuthor = document.createElement("strong");
+        repAuthor.className = "text-info me-1";
+        repAuthor.textContent = `${rep.public_author_display || rep.author_display}:`;
+        const repBody = document.createElement("span");
+        repBody.textContent = rep.body;
+        repRow.append(repAuthor, repBody);
+        repWrap.appendChild(repRow);
+      });
+      item.appendChild(repWrap);
+    }
     frag.appendChild(item);
   });
   qaList.replaceChildren(frag);
