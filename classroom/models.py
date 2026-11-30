@@ -112,6 +112,7 @@ class LectureSession(models.Model):
     # Part 5 Gemini 3.5 Flash-Lite Video/Transcript Summary (Draft -> Publish)
     video_summary_draft = models.JSONField(null=True, blank=True)
     video_summary_published = models.JSONField(null=True, blank=True)
+    teaching_review = models.JSONField(null=True, blank=True)
     summary_status = models.CharField(
         max_length=16, choices=SummaryStatus.choices, default=SummaryStatus.NONE
     )

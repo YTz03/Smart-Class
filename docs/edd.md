@@ -49,6 +49,7 @@ classDiagram
         +int photo_headcount_adjusted
         +json video_summary_draft
         +json video_summary_published
+        +json teaching_review
         +str summary_status
         +effective_headcount() int
         +qr_vs_photo_gap() int
@@ -185,6 +186,7 @@ classDiagram
     class GeminiAIService {
         +generate_session_summary_draft(session, transcript_text, media_file) dict
         +publish_session_summary(session, edited_draft) LectureSession
+        +delete_session_summary(session) LectureSession
         +run_batch_homework_review(assignment) HomeworkAssignment
     }
 
@@ -372,11 +374,11 @@ sequenceDiagram
 
     Lecturer->>API: POST /api/v1/sessions/{code}/summary/draft/ (transcript or audio/video)
     API->>GeminiSvc: generate_session_summary_draft(session, ...)
-    GeminiSvc->>GeminiAPI: generate_content (4-Part Structured Prompt)
-    GeminiAPI-->>GeminiSvc: Executive Summary, Key Concepts, Timeline, Action Items
+    GeminiSvc->>GeminiAPI: generate_content (4-Part Student Summary + Private Teaching Review Prompt)
+    GeminiAPI-->>GeminiSvc: Student Summary (Exec, Concepts, Timeline, Actions) + teaching_review (Assessment, Strengths, Improvements, Recommendations)
     GeminiSvc->>GeminiSvc: Delete temporary audio/video upload immediately
-    GeminiSvc->>DB: SAVE video_summary_draft, summary_status='DRAFT'
-    API-->>Lecturer: 200 OK (Editable Draft)
+    GeminiSvc->>DB: SAVE video_summary_draft, teaching_review, summary_status='DRAFT'
+    API-->>Lecturer: 200 OK (Editable Student Draft + Private Teaching Review)
 
     Lecturer->>API: POST /api/v1/homework/{assignment_id}/analyze/
     API->>GeminiSvc: run_batch_homework_review(assignment)
@@ -419,8 +421,10 @@ stateDiagram-v2
 
     state SummaryFlow {
         [*] --> NONE
-        NONE --> DRAFT : Gemini generates 4-part summary
-        DRAFT --> PUBLISHED : Lecturer reviews & publishes to students
+        NONE --> DRAFT : Gemini generates 4-part summary + private teaching_review
+        DRAFT --> PUBLISHED : Lecturer reviews & publishes student summary
+        DRAFT --> NONE : Lecturer deletes summary
+        PUBLISHED --> NONE : Lecturer deletes summary
     }
 ```
 
@@ -433,7 +437,7 @@ All error responses strictly use **RFC 9457** `application/problem+json` (`type`
 | Method & Path | Auth | Purpose | Request Payload / Params | Success Response | Error Responses |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `POST /api/v1/courses/<id>/roster/import/` | Lecturer | Upload `.csv`/`.xlsx` course roster (`Student ID`, `Full Name`) | Multipart `file` | `200 OK` (`{imported, updated}`) | `400` Bad columns, `403` Not owner |
-| `GET /api/v1/sessions/<code>/live-state/` | Public (Token/Session) | Projector QR SVG, 4-digit PIN, countdown, roster counts, active poll, Q&A feed (each comment/reply carries `author_display` for the viewer and `public_author_display` for the projector) | `?student_id=<opt>` | `200 OK` JSON | `404 Not Found` |
+| `GET /api/v1/sessions/<code>/live-state/` | Public (Token/Session) | Projector QR SVG, 4-digit PIN, countdown, roster counts, active poll, Q&A feed (each comment/reply carries `author_display` for the viewer and `public_author_display` for the projector); lecturer responses also include `draft_summary` and private `teaching_review` (strictly omitted for students) | `?student_id=<opt>` | `200 OK` JSON | `404 Not Found` |
 | `POST /api/v1/sessions/<code>/identify/` | Student (ID+Name) | Validate Israeli ID + Full Name, return roster access status and set signed identity cookies (empty body clears them) | `{student_id, student_name}` | `200 OK` (`{allowed, status, message}`) | `422` Invalid ID/name |
 | `POST /api/v1/sessions/<code>/checkin/` | Student (ID+Name) | Register check-in via 15s QR token or 4-digit PIN (QR gets `45s` when no saved identity) | `{student_id, student_name, token, first_time_login}` | `201 Created` (sets device cookie) | `401` Expired token, `409` Device lock / Duplicate / Closed |
 | `POST /api/v1/sessions/<code>/photo-headcount/` | Lecturer | Count people from 1 classroom photo (local OpenCV+YOLO) & discard photo | Multipart `photo` (or JSON `adjusted_count`) | `200 OK` (`{photo_headcount, gap}`) | `422` Unreadable image, `403` Forbidden |
@@ -446,14 +450,14 @@ All error responses strictly use **RFC 9457** `application/problem+json` (`type`
 | `PATCH /api/v1/comments/<id>/moderate/` | Lecturer | Toggle `is_resolved`, `is_pinned`, or `is_hidden` | `{action}` | `200 OK` JSON | `403` Forbidden |
 | `POST /api/v1/sessions/<code>/polls/` | Lecturer | Launch preset or custom survey poll (closes any prior active poll) | `{preset_type, question, options[]}` | `201 Created` | `403`, `422` Invalid option count |
 | `POST /api/v1/polls/<id>/vote/` | Student (ID+Name) | Cast single vote and unlock live option breakdown | `{student_id, option_id}` | `201 Created` (percentages) | `409` Already voted / Closed |
-| `POST /api/v1/sessions/<code>/summary/draft/` | Lecturer | Generate editable 4-section draft summary via Gemini (default `gemini-3.5-flash-lite`, with fallback models) | Text/file (`.vtt/.srt/.txt/.mp4/.m4a/.mp3`) | `200 OK` (`{summary_status: "DRAFT", ...}`) | `422`, `503` Gemini unavailable |
-| `POST /api/v1/sessions/<code>/summary/publish/` | Lecturer | Save lecturer edits and publish summary to students | `{video_summary_draft}` | `200 OK` (`{summary_status: "PUBLISHED"}`) | `403`, `400` No draft |
+| `POST /api/v1/sessions/<code>/summary/draft/` | Lecturer | Generate editable 4-section student draft summary + private lecturer `teaching_review` via Gemini (default `gemini-3.5-flash-lite`, with fallback models) | Text/file (`.vtt/.srt/.txt/.mp4/.m4a/.mp3`) | `200 OK` (`{summary_status: "DRAFT", video_summary_draft, teaching_review}`) | `422`, `503` Gemini unavailable |
+| `POST /api/v1/sessions/<code>/summary/publish/` | Lecturer | Save lecturer edits and publish only the 4-part student summary (keeps `teaching_review` lecturer-only) | `{video_summary_draft}` | `200 OK` (`{summary_status: "PUBLISHED", video_summary_published}`) | `403`, `400` No draft |
 | `POST /api/v1/homework/<id>/submit/` | Student (ID+Name) | Submit public GitHub repo URL or code/file upload | `{student_id, student_name, github_url \| code_content}` | `201 Created` | `422` Missing URL/content |
 | `POST /api/v1/homework/<id>/analyze/` | Lecturer | Trigger batch comparative Gemini grading (`0–100`) & peer insights (auto-derived 100-point rubric when none is given; shared class-wide mistakes called out) | None | `200 OK` (unmasked cohort matrix) | `403`, `503` Gemini unavailable |
 | `GET /api/v1/courses/<id>/roster/` · `PATCH/DELETE /api/v1/courses/<id>/roster/<entry_id>/` · `POST /api/v1/courses/<id>/roster/clear/` | Lecturer | List, add, edit, delete roster entries or clear the roster (ID edit/delete cascades to attendance, homework, comments, replies, upvotes, votes) | `{student_id, full_name}` | `200 OK` / `201 Created` | `403`, `404`, `422` Invalid ID |
 | `POST /api/v1/sessions/<code>/attendance/manual/` | Lecturer | Manually mark a student `PRESENT`/`LATE`/`ABSENT` | `{student_id, student_name, status}` | `200 OK` | `403`, `422` |
 | `POST /api/v1/polls/<id>/close/` · `POST /api/v1/polls/<id>/launch/` · `POST /api/v1/polls/<id>/delete/` | Lecturer | Close an active poll, launch a prepared (pre-class) poll, or delete a poll | None | `200 OK` | `403`, `404` |
-| `POST /api/v1/sessions/<code>/summary/delete/` | Lecturer | Delete the draft or published summary | None | `200 OK` | `403`, `404` |
+| `POST /api/v1/sessions/<code>/summary/delete/` | Lecturer | Delete the draft/published student summary and private `teaching_review` | None | `200 OK` (`{deleted: true, summary_status: "NONE"}`) | `403`, `404` |
 | `POST /api/v1/homework/<id>/delete-submission/` | Student (ID+Name) | Delete own submission (before deadline) so it can be resubmitted | `{student_id}` | `200 OK` | `403` Past due / not enrolled, `404` |
 
 ### 5.1 Web Routes (HTML, non-API)

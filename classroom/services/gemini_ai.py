@@ -50,6 +50,36 @@ class SessionSummaryDraftSchema(BaseModel):
     )
 
 
+class TeachingQualityReviewSchema(BaseModel):
+    overall_assessment: str = Field(
+        description=(
+            "2-4 sentence candid, balanced pedagogical review of the lecture's delivery, "
+            "clarity, pacing, structure, and student engagement."
+        )
+    )
+    what_went_well: list[str] = Field(
+        description=(
+            "2-4 specific pedagogical strengths observed in the lecture, referencing concrete "
+            "moments, explanations, or Q&A handling."
+        )
+    )
+    areas_for_improvement: list[str] = Field(
+        description=(
+            "2-4 honest, specific weaknesses or gaps in delivery (e.g. rushed segments, "
+            "missing examples, abrupt transitions, unclear definitions, or lack of checks for understanding)."
+        )
+    )
+    actionable_recommendations: list[str] = Field(
+        description=(
+            "2-4 concrete, practical steps the lecturer can take in the next lecture to address those gaps."
+        )
+    )
+
+
+class SessionSummaryWithReviewSchema(SessionSummaryDraftSchema):
+    teaching_review: TeachingQualityReviewSchema
+
+
 class StudentSubmissionReviewSchema(BaseModel):
     student_id: str = Field(description="Exact student_id string from the input.")
     score: int = Field(
@@ -192,12 +222,21 @@ class GeminiAIService:
             "3. topic_timeline: List chronological segments using the format "
             "'MM:SS — Segment Title: concrete summary of what was covered'.\n"
             "4. action_items: List every concrete homework task, repository/assignment instruction, reading, quiz prep, "
-            "and deadline stated in the lecture.\n\n"
+            "and deadline stated in the lecture.\n"
+            "5. teaching_review (PRIVATE FOR LECTURER ONLY — NEVER SHOWN TO STUDENTS): Provide an honest, constructive "
+            "pedagogical evaluation of the lecture delivery grounded strictly in the provided lecture content/recording:\n"
+            "   - overall_assessment: 2-4 sentences assessing clarity, pacing, structure, and engagement.\n"
+            "   - what_went_well: 2-4 specific strengths referencing concrete topics, examples, or Q&A moments.\n"
+            "   - areas_for_improvement: 2-4 specific things that were not so good or could be clearer "
+            "(e.g., rushed transitions, missing examples, unexplained assumptions, or limited checks for understanding).\n"
+            "   - actionable_recommendations: 2-4 concrete, practical improvements for the next lecture.\n\n"
             "Return strictly valid JSON matching this structure:\n"
             '{"executive_summary": "Paragraph 1...\\n\\nParagraph 2...\\n\\nParagraph 3...", '
             '"key_concepts": ["Concept 1 — technical explanation", "Concept 2 — technical explanation"], '
             '"topic_timeline": ["00:00 — Intro: summary", "02:00 — Deep Dive: summary"], '
-            '"action_items": ["Concrete task with deadline"]}'
+            '"action_items": ["Concrete task with deadline"], '
+            '"teaching_review": {"overall_assessment": "...", "what_went_well": ["..."], '
+            '"areas_for_improvement": ["..."], "actionable_recommendations": ["..."]}}'
         )
 
         uploaded_remote = None
@@ -223,11 +262,14 @@ class GeminiAIService:
                 contents=contents,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
-                    response_schema=SessionSummaryDraftSchema,
+                    response_schema=SessionSummaryWithReviewSchema,
                 ),
             )
-            parsed = SessionSummaryDraftSchema.model_validate_json(response.text)
-            draft_dict = parsed.model_dump()
+            parsed = SessionSummaryWithReviewSchema.model_validate_json(response.text)
+            draft_dict = SessionSummaryDraftSchema.model_validate(
+                parsed.model_dump()
+            ).model_dump()
+            teaching_review_dict = parsed.teaching_review.model_dump()
         except GeminiUnavailableError:
             raise
         except Exception as exc:
@@ -244,8 +286,11 @@ class GeminiAIService:
                     pass
 
         session.video_summary_draft = draft_dict
+        session.teaching_review = teaching_review_dict
         session.summary_status = LectureSession.SummaryStatus.DRAFT
-        session.save(update_fields=["video_summary_draft", "summary_status"])
+        session.save(
+            update_fields=["video_summary_draft", "teaching_review", "summary_status"]
+        )
         return draft_dict
 
     @staticmethod
@@ -280,11 +325,13 @@ class GeminiAIService:
     def delete_session_summary(session: LectureSession) -> LectureSession:
         session.video_summary_draft = None
         session.video_summary_published = None
+        session.teaching_review = None
         session.summary_status = LectureSession.SummaryStatus.NONE
         session.save(
             update_fields=[
                 "video_summary_draft",
                 "video_summary_published",
+                "teaching_review",
                 "summary_status",
             ]
         )

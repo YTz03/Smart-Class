@@ -187,6 +187,15 @@
         </div>
         <div id="summary-published-content"></div>
       </div>
+      <div id="teaching-review-panel" class="d-none border-top pt-3 mt-3">
+        <div class="p-3 rounded-3 bg-light border">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <h3 class="h6 fw-bold mb-0"><i class="bi bi-award text-primary me-1"></i>Teaching-Quality Review</h3>
+            <span class="sc-pill sc-pill-indigo"><i class="bi bi-lock-fill me-1"></i>Private · Lecturer Only</span>
+          </div>
+          <div id="teaching-review-content"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -587,9 +596,11 @@ async function refreshLecturer() {
       populateSummaryEditor(data.draft_summary);
     }
   }
+  renderTeachingReview(data.teaching_review || null);
 }
 
 let currentPublishedSummary = null;
+let lastTeachingReviewJson = "";
 const SUMMARY_TEXTAREA_IDS = ["summary-transcript", "edit-exec", "edit-concepts", "edit-timeline", "edit-actions"];
 const SUMMARY_BULLET_IDS = ["edit-concepts", "edit-timeline", "edit-actions"];
 
@@ -680,6 +691,49 @@ function renderPublishedSummaryContent(summary) {
   container.replaceChildren(wrap);
 }
 
+function renderTeachingReview(review) {
+  const panel = document.getElementById("teaching-review-panel");
+  const container = document.getElementById("teaching-review-content");
+  if (!panel || !container) return;
+  const sig = JSON.stringify(review || null);
+  if (sig === lastTeachingReviewJson) return;
+  lastTeachingReviewJson = sig;
+  if (!review) {
+    panel.classList.add("d-none");
+    container.replaceChildren();
+    return;
+  }
+  const wrap = document.createElement("div");
+  const p = document.createElement("p");
+  p.className = "small mb-2 text-dark";
+  p.dir = "auto";
+  p.style.whiteSpace = "pre-line";
+  p.textContent = review.overall_assessment || "";
+  wrap.appendChild(p);
+  [
+    ["What Went Well", review.what_went_well, "text-success"],
+    ["What Was Not So Good / Areas to Improve", review.areas_for_improvement, "text-warning-emphasis"],
+    ["Actionable Recommendations", review.actionable_recommendations, "text-primary"],
+  ].forEach(([title, arr, toneCls]) => {
+    const items = (arr || []).filter(Boolean);
+    if (!items.length) return;
+    const h = document.createElement("div");
+    h.className = `small fw-bold mt-2 mb-1 ${toneCls}`;
+    h.textContent = title;
+    const ul = document.createElement("ul");
+    ul.className = "small mb-1 ps-3";
+    items.forEach(item => {
+      const li = document.createElement("li");
+      li.dir = "auto";
+      li.textContent = item;
+      ul.appendChild(li);
+    });
+    wrap.append(h, ul);
+  });
+  container.replaceChildren(wrap);
+  panel.classList.remove("d-none");
+}
+
 function showPublishedSummaryView(summary) {
   currentPublishedSummary = summary;
   renderPublishedSummaryContent(summary);
@@ -728,6 +782,7 @@ async function deleteSessionSummary() {
     }
     document.getElementById("summary-editor").classList.add("d-none");
     document.getElementById("summary-published-view").classList.add("d-none");
+    renderTeachingReview(null);
     msg.textContent = "Summary deleted.";
   } else {
     msg.textContent = "Delete failed.";
@@ -868,6 +923,7 @@ document.getElementById("summary-gen-form").addEventListener("submit", async (e)
       msg.className = "small mb-2 text-success fw-bold";
       msg.textContent = "Draft generated. Review below and click Publish when ready.";
       populateSummaryEditor(data.video_summary_draft);
+      renderTeachingReview(data.teaching_review || null);
     } else {
       msg.className = "small mb-2 text-danger";
       msg.textContent = data.detail || "Could not generate summary draft.";

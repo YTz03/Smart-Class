@@ -15,7 +15,7 @@
 Core architectural principles:
 1. **KISS First:** Zero external accounts for students (frictionless ID + Full Name entry), single projector dashboard + mobile web view, and container-only Docker execution (`python:3.12-slim` + `PostgreSQL 16`).
 2. **Design Only What Can Be Implemented:** Every component, entity, and workflow specified across `docs/` maps 1-to-1 to the implemented Django application and test suite.
-3. **Privacy by Design:** Classroom verification photos are processed locally in memory and immediately deleted (only integer headcounts persist); student homework peer comparisons never reveal classmates' identities or source code.
+3. **Privacy by Design:** Classroom verification photos are processed locally in memory and immediately deleted (only integer headcounts persist); student homework peer comparisons never reveal classmates' identities or source code; and the lecturer's AI teaching-quality review is strictly private and never exposed to students.
 
 ---
 
@@ -55,10 +55,12 @@ Core architectural principles:
 - **Sequential Poll Lifecycle:** Multiple polls can be launched per session (strictly **one active poll at a time**); prior closed polls move to a **Session Poll History** tab.
 - **Anti-Bias Visibility & Uniqueness:** Live distribution bars remain hidden from students until they vote (or the lecturer closes the poll); enforced by database `UniqueConstraint(poll, student_id)`.
 
-### Part 5: ML Class Video & Transcript Summarizer
+### Part 5: ML Class Video & Transcript Summarizer + Private Lecturer Teaching Review
 - **Multi-Format Input:** Accepts lecture transcripts (`.vtt`, `.srt`, `.txt`), direct text paste, OR audio/video files (`.mp4`, `.m4a`, `.mp3`).
-- **Google Gemini API Exclusive (default `gemini-3.5-flash-lite`, fallback `gemini-3.5-flash` → `gemini-3.1-flash-lite` on 503/429/404):** Generates a structured 4-part summary: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
-- **Draft & Publish Gate:** Generated output is saved as a **`DRAFT`** visible only to the lecturer for editing/review before clicking **"Publish to Students"**.
+- **Google Gemini API Exclusive (default `gemini-3.5-flash-lite`, fallback `gemini-3.5-flash` → `gemini-3.1-flash-lite` on 503/429/404):** Generates two structured outputs from the lecture content in a single pass:
+  1. **Student Material Summary (4 parts):** *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+  2. **Private Lecturer Teaching-Quality Review:** *(1) Overall Teaching Assessment, (2) What Went Well (Strengths), (3) Areas for Improvement (What Was Not So Good), (4) Actionable Recommendations for Next Lecture*.
+- **Draft & Publish Gate + Strict Privacy Boundary:** The 4-part material summary is saved as a **`DRAFT`** for lecturer editing before clicking **"Publish to Students"**. The **Teaching-Quality Review** is stored separately (`LectureSession.teaching_review`), visible **only** on the lecturer's dashboard, and never published or sent to students.
 
 ### Part 6: Deep LLM Homework Review & Peer Comparison
 - **Dual Student Submission:** Students submit either a **public GitHub repository URL** (fetched and filtered via GitHub REST API / shallow fetch) OR direct code/text/file upload.
@@ -94,7 +96,7 @@ To prevent scope creep and honor Ex2 constraints, the following are strictly **o
 | **7** | Software Design Document (SDD) | [sdd.md](./sdd.md) | Current Phase |
 | **8** | Engineering Design Document (EDD) | [edd.md](./edd.md) | Current Phase |
 | **9** | Test Plan & Test Descriptions (STP/STD) | [stp-std.md](./stp-std.md) | Current Phase |
-| **10** | Implemented & tested KISS Django + Docker app | `smartclass/` & `classroom/` | Implemented (35 `pytest` tests passing + 3 opt-in live-Gemini tests verified live, in Docker) |
+| **10** | Implemented & tested KISS Django + Docker app | `smartclass/` & `classroom/` | Implemented (36 `pytest` tests passing + 3 opt-in live-Gemini tests verified live, in Docker) |
 | **11** | Live 10-minute in-class demonstration | Deployed on GCP Cloud Run / Docker | Scheduled (~25/11/2026) |
 | **12** | Final conclusion & results summary | Updated in `README.md` / submission | Post-demo completion |
 

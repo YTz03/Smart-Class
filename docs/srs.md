@@ -11,9 +11,9 @@
 
 | Actor | Auth Mechanism | Responsibilities & Access Boundaries |
 | :--- | :--- | :--- |
-| **Lecturer** *(Authenticated Teacher)* | Django Auth (`username` + `password` via `/accounts/login/`; accounts are provisioned by an administrator via `/management-dashboard/` — public self-registration returns `403`) | Creates courses; uploads `.csv`/`.xlsx` student rosters; opens/closes lecture sessions; sets late cutoffs; displays projector QR/PIN; uploads classroom photo for CV headcount; approves/rejects `Not on Roster` students; toggles manual attendance; exports sheets; moderates/replies/resolves Q&A; launches preset/custom polls; generates, edits, and publishes AI summaries; creates homework assignments and triggers batch `0–100` peer-comparative reviews. |
+| **Lecturer** *(Authenticated Teacher)* | Django Auth (`username` + `password` via `/accounts/login/`; accounts are provisioned by an administrator via `/management-dashboard/` — public self-registration returns `403`) | Creates courses; uploads `.csv`/`.xlsx` student rosters; opens/closes lecture sessions; sets late cutoffs; displays projector QR/PIN; uploads classroom photo for CV headcount; approves/rejects `Not on Roster` students; toggles manual attendance; exports sheets; moderates/replies/resolves Q&A; launches preset/custom polls; generates, edits, and publishes AI student summaries while reviewing private AI teaching-quality feedback; creates homework assignments and triggers batch `0–100` peer-comparative reviews. |
 | **Student** *(Zero-Password Participant)* | Enters **`Student ID`** + **`Full Name`** (stored in browser `localStorage` + signed HTTP-only device cookie) | Scans QR or enters 4-digit PIN to check in; submits `Question` / `Suggestion` items (optionally anonymous to peers), replies 1-level, and upvotes; votes once in active survey polls (results shown post-vote); reads published lecture summaries; submits homework via GitHub URL or file/code upload and views own `0–100` score, feedback, and anonymized class standing. |
-| **Google Gemini API** *(External AI Actor)* | HTTPS (`google-genai`, default `gemini-3.5-flash-lite` with fallback `gemini-3.5-flash` → `gemini-3.1-flash-lite`) | Processes lecture media/transcripts into 4-section draft summaries (Part 5) and performs cohort batch homework evaluation returning `0–100` scores and qualitative peer insights (Part 6). |
+| **Google Gemini API** *(External AI Actor)* | HTTPS (`google-genai`, default `gemini-3.5-flash-lite` with fallback `gemini-3.5-flash` → `gemini-3.1-flash-lite`) | Processes lecture media/transcripts into 4-section student draft summaries plus a private lecturer teaching-quality review (Part 5), and performs cohort batch homework evaluation returning `0–100` scores and qualitative peer insights (Part 6). |
 | **GitHub API / Public Git** *(External Repo Actor)* | HTTPS read-only fetch | Supplies source trees from student-submitted public GitHub URLs for batch homework analysis. |
 
 ---
@@ -34,7 +34,7 @@ flowchart LR
         UC3["UC-03: Online Attendance & CSV/XLSX Export"]
         UC4["UC-04: Live/Offline Tagged Q&A & Replies"]
         UC5["UC-05: On-the-Spot Sequential Polls"]
-        UC6["UC-06: Draft & Publish Lecture Summary"]
+        UC6["UC-06: Lecture Summary & Teaching Review"]
         UC7["UC-07: Batch Homework Review (0-100) & Peer Comparison"]
     end
 
@@ -126,16 +126,18 @@ flowchart LR
 - **Postconditions:** Sequential poll archive preserved under Session Poll History.
 - **Exceptions:** Second vote by same `Student ID` on the same poll -> `409 Conflict`.
 
-### UC-06: Gemini Lecture Summary (Multi-Format Draft & Publish)
+### UC-06: Gemini Lecture Summary & Private Teaching-Quality Review (Multi-Format Draft & Publish)
 - **Actors:** Lecturer, Google Gemini API, Student.
 - **Preconditions:** `GEMINI_API_KEY` configured; lecturer owns the `LectureSession`.
 - **Main Flow:**
   1. Lecturer uploads a transcript (`.vtt`, `.srt`, `.txt`), pastes raw lecture notes, OR uploads audio/video (`.mp4`, `.m4a`, `.mp3`).
-  2. `GeminiAIService` sends the text or uploaded media file exclusively to **Google Gemini (default `gemini-3.5-flash-lite`; on 503/429/404 it retries once and falls back to `gemini-3.5-flash`, then `gemini-3.1-flash-lite`)** requesting four structured JSON/Markdown blocks: *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+  2. `GeminiAIService` sends the text or uploaded media file exclusively to **Google Gemini (default `gemini-3.5-flash-lite`; on 503/429/404 it retries once and falls back to `gemini-3.5-flash`, then `gemini-3.1-flash-lite`)** requesting:
+     - **Student Material Summary (4 structured blocks):** *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
+     - **Private Lecturer Teaching-Quality Review (`teaching_review`):** *(1) Overall Teaching Assessment (`overall_assessment`), (2) What Went Well (`what_went_well`), (3) Areas for Improvement (`areas_for_improvement`), (4) Actionable Recommendations (`actionable_recommendations`)*.
   3. Any temporary audio/video upload is purged once Gemini completes extraction.
-  4. Output is saved as `summary_status = DRAFT` visible only to the Lecturer for inline editing.
-  5. Lecturer clicks **"Publish to Students"**, setting `summary_status = PUBLISHED`.
-- **Postconditions:** Published 4-part summary renders on the student course/session view.
+  4. The 4-part material summary is saved in `video_summary_draft` (`summary_status = DRAFT`) for inline editing, and the private critique is saved separately in `LectureSession.teaching_review` (visible only to the Lecturer).
+  5. Lecturer reviews the private Teaching-Quality Review, optionally edits the 4-part student draft, and clicks **"Publish to Students"**, setting `summary_status = PUBLISHED` and copying *only* the 4 student-facing blocks into `video_summary_published`.
+- **Postconditions:** Published 4-part material summary renders on the student course/session view; `teaching_review` remains strictly private to the Lecturer dashboard and never leaks to students.
 - **Exceptions:** Gemini API error/timeout/quota returns RFC 9457 `503 Service Unavailable` with retry guidance (never generates synthetic fallback text).
 
 ### UC-07: Batch Homework Review (GitHub / Upload, `0–100` Score & Anonymized Peer Insights)
@@ -215,10 +217,11 @@ flowchart TD
 - **`REQ-POLL-02` (Sequential Active Poll + History):** Maximum one `ACTIVE` poll at a time per session; launching a new poll closes the previous one and archives it in the `Session Poll History` tab.
 - **`REQ-POLL-03` (Blind Voting & Uniqueness):** Students cannot see option counts/percentages until they submit a vote or the poll closes; enforced by PostgreSQL `UniqueConstraint(poll, student_id)`.
 
-### 5.6 Part 5 — Gemini Video & Transcript Summary (`REQ-AI-SUM`)
+### 5.6 Part 5 — Gemini Video & Transcript Summary + Lecturer Teaching Review (`REQ-AI-SUM`)
 - **`REQ-AI-SUM-01` (Multi-Format Inputs):** Accepts `.vtt`, `.srt`, `.txt` files, pasted text, or `.mp4`, `.m4a`, `.mp3` audio/video uploads.
 - **`REQ-AI-SUM-02` (Gemini-Only 4-Section Extraction):** Uses Google Gemini API (default `gemini-3.5-flash-lite`, configurable via `GEMINI_MODEL`, with automatic fallback to `gemini-3.5-flash` then `gemini-3.1-flash-lite` on busy/missing-model errors) exclusively (zero offline mock fallback) to produce *(1) Executive Summary, (2) Key Technical Concepts & Definitions, (3) Topic Timeline / Segments, (4) Next-Class Action Items*.
 - **`REQ-AI-SUM-03` (Draft & Publish Workflow):** Saved in `DRAFT` status for lecturer review/editing; becomes student-visible only upon explicit publish action.
+- **`REQ-AI-SUM-04` (Private Lecturer Teaching-Quality Review):** Alongside the 4-part student material summary, Gemini generates a structured private teaching-quality review (`overall_assessment`, `what_went_well`, `areas_for_improvement`, `actionable_recommendations`) grounded in the lecture's delivery, clarity, pacing, explanations, and Q&A handling. It is persisted separately in `LectureSession.teaching_review`, displayed exclusively in the Lecturer Control Center (persisting across draft edits and publish, and cleared only when the summary is deleted or regenerated), and **strictly omitted** from `video_summary_published` and all student-facing views/endpoints.
 
 ### 5.7 Part 6 — Batch Homework Review (`REQ-AI-HW`)
 - **`REQ-AI-HW-01` (Dual Submission):** Students submit either a public GitHub repository URL (`https://github.com/<owner>/<repo>`) or direct text/file upload with `Student ID` + `Full Name`.
@@ -259,6 +262,16 @@ Feature: Attendance Check-In, Pending Approval & Photo Headcount
     When a returning student who already has a saved identity submits the same QR token 35 seconds after its bucket started
     Then the standard 30s window applies and the check-in is rejected with HTTP 401 Unauthorized
 
+Feature: Lecture Summary & Private Teaching-Quality Review
+  Scenario: Lecturer generates summary with private teaching critique and publishes only material summary to students
+    Given lecture session "L01" belongs to Lecturer A
+    When Lecturer A uploads a lecture transcript or audio/video file to generate a draft summary
+    Then GeminiAIService saves the 4-part student draft in video_summary_draft (status "DRAFT")
+    And saves a private teaching_review (overall_assessment, what_went_well, areas_for_improvement, actionable_recommendations) visible on Lecturer A's dashboard
+    When Lecturer A publishes the summary to students
+    Then students see the 4-part published material summary
+    And zero teaching_review fields appear in student live-state or HTML responses
+
 Feature: Privacy-Preserving Batch Homework Evaluation (0-100)
   Scenario: Student submits GitHub URL and views own score without seeing classmates' code
     Given assignment "HW2" has 15 student submissions including public GitHub URLs
@@ -286,4 +299,4 @@ Feature: Privacy-Preserving Batch Homework Evaluation (0-100)
 
 1. **Projector Display View (`/session/<code>/projector/`):** High-contrast split layout readable from the back row of a lecture hall — large SVG QR code (`15s` countdown ring), crisp corner 4-digit PIN, live checked-in badge, active poll prompt/live bars, and top pinned/upvoted Q&A with author names and replies (no clutter).
 2. **Mobile Student Portal (`/student/` hub, `/s/<code>/` & `/attend/<code>/`):** Student Hub (courses → lessons/homework) plus single-page tabbed session layout (`Check-In`, `Q&A (LIVE/OFFLINE)`, `Active Poll`, `Published Summary`); homework opens at `/homework/<id>/student/`; sticky `Student ID` + `Full Name` bar auto-filled after first entry.
-3. **Lecturer Control Center (`/lecturer/courses/...`):** Multi-teacher authenticated dashboard for roster CSV/XLSX upload, session creation/late-cutoff control, inline `Pending (Not on Roster)` approval/toggle table, single-photo headcount uploader & gap meter, Q&A moderation/resolution, 1-click preset & custom poll launcher, Gemini media summary editor/publisher, and batch `0–100` homework cohort matrix.
+3. **Lecturer Control Center (`/lecturer/courses/...`):** Multi-teacher authenticated dashboard for roster CSV/XLSX upload, session creation/late-cutoff control, inline `Pending (Not on Roster)` approval/toggle table, single-photo headcount uploader & gap meter, Q&A moderation/resolution, 1-click preset & custom poll launcher, Gemini media summary editor/publisher + private Teaching-Quality Review panel, and batch `0–100` homework cohort matrix.

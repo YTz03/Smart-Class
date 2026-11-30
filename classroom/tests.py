@@ -981,6 +981,12 @@ def test_tc_ai_sum_01_and_02_gemini_multi_format_temp_purge_and_503(settings):
             "key_concepts": ["Single Responsibility", "UniqueConstraint"],
             "topic_timeline": ["00:00 Intro", "15:00 Design Patterns"],
             "action_items": ["Review EDD diagrams"],
+            "teaching_review": {
+                "overall_assessment": "Clear structure with strong database examples.",
+                "what_went_well": ["Connected OOP design directly to SQL constraints."],
+                "areas_for_improvement": ["Pacing was fast during the migration demo."],
+                "actionable_recommendations": ["Pause for a quick poll after ACID examples."],
+            },
         }
     )
     mock_client = MagicMock()
@@ -1010,6 +1016,12 @@ def test_tc_ai_sum_03_draft_publish_visibility_gate(settings):
             "key_concepts": ["KISS"],
             "topic_timeline": ["00:00 Start"],
             "action_items": ["Read docs"],
+            "teaching_review": {
+                "overall_assessment": "Solid intro lecture with clear definitions.",
+                "what_went_well": ["Started with a concrete problem statement."],
+                "areas_for_improvement": ["Skipped a live code walkthrough at the end."],
+                "actionable_recommendations": ["Add a 5-minute worked example next class."],
+            },
         }
     )
     mock_client = MagicMock()
@@ -1066,6 +1078,93 @@ def test_tc_ai_sum_03_draft_publish_visibility_gate(settings):
     assert lec_deleted["summary_status"] == "NONE"
     assert lec_deleted["draft_summary"] is None
     assert lec_deleted["published_summary"] is None
+
+
+@pytest.mark.django_db
+def test_tc_ai_sum_04_private_teaching_review_and_student_isolation(settings):
+    prof = _create_lecturer("prof_ai4")
+    course, session = _create_course_and_session(prof, "AI4")
+    settings.GEMINI_API_KEY = "test-key"
+
+    critique_marker = "SECRET_CRITIQUE_RUSHED_PACING"
+    mock_json = json.dumps(
+        {
+            "executive_summary": "Student material summary body.",
+            "key_concepts": ["Index — Fast lookup"],
+            "topic_timeline": ["00:00 Intro"],
+            "action_items": ["Do lab 1"],
+            "teaching_review": {
+                "overall_assessment": f"Good clarity overall, but {critique_marker}.",
+                "what_went_well": ["Clear B-tree diagram."],
+                "areas_for_improvement": [f"Transitions were abrupt ({critique_marker})."],
+                "actionable_recommendations": ["Leave 3 minutes for Q&A before ending."],
+            },
+        }
+    )
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = SimpleNamespace(text=mock_json)
+
+    prof_client = Client()
+    prof_client.force_login(prof)
+    with patch("classroom.services.gemini_ai.GeminiAIService._get_client", return_value=mock_client):
+        res_draft = prof_client.post(
+            f"/api/v1/sessions/{session.session_code}/summary/draft/",
+            data=json.dumps({"transcript": "Database indexes lecture"}),
+            content_type="application/json",
+        )
+    assert res_draft.status_code == 200
+    draft_body = res_draft.json()
+    assert draft_body["teaching_review"]["overall_assessment"].endswith(f"{critique_marker}.")
+    assert set(draft_body["video_summary_draft"].keys()) == {
+        "executive_summary",
+        "key_concepts",
+        "topic_timeline",
+        "action_items",
+    }
+
+    # Publish student summary -> teaching_review stays for lecturer, never leaks to students
+    res_pub = prof_client.post(
+        f"/api/v1/sessions/{session.session_code}/summary/publish/",
+        data=json.dumps({"video_summary_draft": draft_body["video_summary_draft"]}),
+        content_type="application/json",
+    )
+    assert res_pub.status_code == 200
+    pub_json = res_pub.json()
+    assert "teaching_review" not in pub_json["video_summary_published"]
+
+    lec_state = prof_client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
+    assert lec_state["teaching_review"]["areas_for_improvement"] == [
+        f"Transitions were abrupt ({critique_marker})."
+    ]
+
+    stu_res = Client().get(
+        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    )
+    assert stu_res.status_code == 200
+    stu_raw = stu_res.content.decode("utf-8")
+    assert "teaching_review" not in stu_res.json()
+    assert critique_marker not in stu_raw
+
+    # Student HTML pages never contain teaching_review
+    stu_portal = Client().get(f"/s/{session.session_code}/")
+    assert stu_portal.status_code == 200
+    assert critique_marker not in stu_portal.content.decode("utf-8")
+
+    stu_course = Client()
+    stu_course.post("/student/", {"student_id": "318920105"})
+    course_page = stu_course.get(f"/student/courses/{course.id}/")
+    assert course_page.status_code == 200
+    course_html = course_page.content.decode("utf-8")
+    assert f"/s/{session.session_code}/?tab=summary" in course_html
+    assert stu_res.json()["published_summary"]["executive_summary"] == "Student material summary body."
+    assert critique_marker not in course_html
+
+    # Deleting summary clears teaching_review as well
+    res_del = prof_client.post(f"/api/v1/sessions/{session.session_code}/summary/delete/")
+    assert res_del.status_code == 200
+    assert res_del.json()["teaching_review"] is None
+    session.refresh_from_db()
+    assert session.teaching_review is None
 
 
 @pytest.mark.django_db
@@ -1312,20 +1411,31 @@ def test_live_gemini_batch_review_shared_vs_individual_mistakes(settings, capsys
 
 
 def _assert_live_summary_draft(session, draft, label, elapsed, capsys):
+    session.refresh_from_db()
+    review = session.teaching_review
     with capsys.disabled():
         print(f"\n[LIVE-SUMMARY:{label}] latency={elapsed:.2f}s")
         print(f"  executive_summary: {draft['executive_summary']}")
         print(f"  key_concepts: {draft['key_concepts']}")
         print(f"  topic_timeline: {draft['topic_timeline']}")
         print(f"  action_items: {draft['action_items']}")
+        print(f"  teaching_review: {json.dumps(review, indent=2)}")
     assert draft["executive_summary"].strip()
     assert draft["key_concepts"] and draft["topic_timeline"] and draft["action_items"]
     assert "index" in json.dumps(draft).lower()
-    session.refresh_from_db()
     assert session.summary_status == LectureSession.SummaryStatus.DRAFT
+    assert isinstance(review, dict)
+    assert review["overall_assessment"].strip()
+    assert review["what_went_well"] and review["areas_for_improvement"] and review["actionable_recommendations"]
     assert len(list(pathlib.Path(tempfile.gettempdir()).glob("smartclass_media_*"))) == 0
     published = GeminiAIService.publish_session_summary(session)
     assert published.summary_status == LectureSession.SummaryStatus.PUBLISHED
+    assert set(published.video_summary_published.keys()) == {
+        "executive_summary",
+        "key_concepts",
+        "topic_timeline",
+        "action_items",
+    }
 
 
 @pytest.mark.django_db

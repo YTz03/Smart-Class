@@ -1402,6 +1402,7 @@ def api_live_state(request, code: str):
                 ).order_by("created_at")
             ]
             payload["draft_summary"] = session.video_summary_draft
+            payload["teaching_review"] = session.teaching_review
         return JsonResponse(payload, status=200)
     except SmartClassError as exc:
         return _handle_api_error(exc, request)
@@ -1975,7 +1976,11 @@ def api_generate_summary_draft(request, code: str):
             uploaded_file=uploaded_file,
         )
         return JsonResponse(
-            {"summary_status": session.summary_status, "video_summary_draft": draft},
+            {
+                "summary_status": session.summary_status,
+                "video_summary_draft": draft,
+                "teaching_review": session.teaching_review,
+            },
             status=200,
         )
     except SmartClassError as exc:
@@ -2017,6 +2022,7 @@ def api_delete_summary(request, code: str):
                 "summary_status": updated.summary_status,
                 "video_summary_draft": None,
                 "video_summary_published": None,
+                "teaching_review": None,
             },
             status=200,
         )

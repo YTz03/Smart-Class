@@ -10,7 +10,7 @@
 ## 1. Software Test Plan (STP)
 
 ### 1.1 Test Scope & Execution Environment
-All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `postgres:16`)** environment so database constraints, `F()` SQL atomicity, bilingual UTF-8 encoding, and OpenCV/ONNX runtime dependencies are verified under production-identical conditions. Local host `.venv` and SQLite are never used. **Current status:** the full suite (`docker compose exec -T web pytest classroom/tests.py`) runs 38 tests: 35 pass by default and 3 opt-in live-Gemini tests (`TC-AI-SUM-LIVE`, `TC-AI-HW-05-LIVE`) are skipped unless `RUN_LIVE_GEMINI=1` (all 3 live tests passed against the real Gemini API on 2026-11-25).
+All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `postgres:16`)** environment so database constraints, `F()` SQL atomicity, bilingual UTF-8 encoding, and OpenCV/ONNX runtime dependencies are verified under production-identical conditions. Local host `.venv` and SQLite are never used. **Current status:** the full suite (`docker compose exec -T web pytest classroom/tests.py`) runs 39 tests: 36 pass by default and 3 opt-in live-Gemini tests (`TC-AI-SUM-LIVE`, `TC-AI-HW-05-LIVE`) are skipped unless `RUN_LIVE_GEMINI=1` (all 3 live tests passed against the real Gemini API).
 
 ### 1.2 Test Levels & Strategy
 1. **Unit & Service Tests:** Target individual domain models and pure services (`RosterService`, `AttendanceTokenService`, `PhotoHeadcountService`, `SpreadsheetExportService`, `GitHubRepoService`).
@@ -166,11 +166,17 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 - **Steps:** Generate draft (`summary_status="DRAFT"`), query student session endpoint before publishing, edit draft text and call `/summary/publish/`, then re-query student endpoint.
 - **Expected Result:** Student endpoint hides unapproved `DRAFT` summary; after publishing (`summary_status="PUBLISHED"`), student endpoint renders the lecturer-edited 4-part summary.
 
+#### `TC-AI-SUM-04`: Private Lecturer Teaching-Quality Review & Student Isolation
+- **Target Classes & Methods:** `GeminiAIService.generate_session_summary_draft()`, `publish_session_summary()`, `delete_session_summary()`, `LectureSession.teaching_review`, `api_live_state`
+- **Verifies:** `REQ-AI-SUM-04`, `UC-06`
+- **Steps:** Generate a session summary draft (with mocked Gemini returning student summary + `teaching_review`), verify `teaching_review` (`overall_assessment`, `what_went_well`, `areas_for_improvement`, `actionable_recommendations`) is persisted and returned on `/summary/draft/` and lecturer `/live-state/`, publish the student summary, query student `/live-state/` and student course/portal HTML, then call `/summary/delete/`.
+- **Expected Result:** Lecturer sees the structured `teaching_review` both before and after publishing; `video_summary_published` and all student-facing JSON/HTML responses contain **zero** `teaching_review` keys or text; `/summary/delete/` clears `teaching_review` alongside draft and published summaries.
+
 #### `TC-AI-SUM-LIVE` (`test_live_gemini_summary_from_vtt_transcript` & `test_live_gemini_summary_from_audio_upload`): Opt-in Live Gemini Summary Smoke Tests
 - **Target Classes & Methods:** `GeminiAIService.generate_session_summary_draft()`, `publish_session_summary()` against the real Gemini API
-- **Verifies:** `REQ-AI-SUM-01`, `REQ-AI-SUM-02`, `REQ-AI-SUM-03`, `REQ-NFR-04`
+- **Verifies:** `REQ-AI-SUM-01`, `REQ-AI-SUM-02`, `REQ-AI-SUM-03`, `REQ-AI-SUM-04`, `REQ-NFR-04`
 - **Run:** `docker compose exec -T -e RUN_LIVE_GEMINI=1 -e LIVE_LECTURE_VTT=<vtt_path> -e LIVE_LECTURE_AUDIO=<m4a_path> web pytest classroom/tests.py -k live_gemini_summary -s` (skipped unless env vars are set).
-- **Expected Result:** Both `.vtt` transcript (`21.54 s`) and `.m4a` audio (`12.94 s`, 225 KB) uploads generate all 4 structured JSON sections grounded in the lecture content, save as `DRAFT`, leave zero `smartclass_media_*` temp files on disk, and publish cleanly to `PUBLISHED` (verified live on 2026-11-25 — see `tools.md` §3.2).
+- **Expected Result:** Both `.vtt` transcript (`3.24 s`) and `.m4a` audio (`7.16 s`, 225 KB) uploads generate all 4 student summary sections plus the private lecturer `teaching_review` grounded in the lecture content, save as `DRAFT`, leave zero `smartclass_media_*` temp files on disk, and publish only the student sections cleanly to `PUBLISHED` (verified live with both student summary and `teaching_review` on 2026-11-30 — see `tools.md` §3.2).
 
 #### `TC-AI-HW-01`: Dual Homework Submission (GitHub URL Validation & Direct Upload)
 - **Target Classes & Methods:** `HomeworkSubmission`, `GitHubRepoService.fetch_public_repo_sources()`
@@ -246,6 +252,7 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 | Part 5 | `REQ-AI-SUM-01` | Multi-format `.vtt`/`.srt`/`.txt`/paste/video input | `UC-06` | `GeminiAIService` | `GeminiAIService.generate_session_summary_draft()` | `TC-AI-SUM-01`, `TC-AI-SUM-LIVE` |
 | Part 5 | `REQ-AI-SUM-02` | Gemini-only 4-part summary, temp cleanup & `503` error | `UC-06` | `GeminiAIService` | `GeminiAIService.generate_session_summary_draft()` | `TC-AI-SUM-02`, `TC-AI-SUM-LIVE` |
 | Part 5 | `REQ-AI-SUM-03` | Draft review/edit & explicit publish gate | `UC-06` | `GeminiAIService` | `GeminiAIService.publish_session_summary()`, `LectureSession.summary_status` | `TC-AI-SUM-03` |
+| Part 5 | `REQ-AI-SUM-04` | Private lecturer teaching-quality review (never exposed to students) | `UC-06` | `GeminiAIService` | `LectureSession.teaching_review`, `generate_session_summary_draft()` | `TC-AI-SUM-04`, `TC-AI-SUM-LIVE` |
 | Part 6 | `REQ-AI-HW-01` | Public GitHub repo URL & code/file submission | `UC-07` | `GitHubRepoService` | `HomeworkSubmission`, `GitHubRepoService.fetch_public_repo_sources()` | `TC-AI-HW-01` |
 | Part 6 | `REQ-AI-HW-02` | Gemini batch comparative `0–100` score & feedback | `UC-07` | `GeminiAIService` | `GeminiAIService.run_batch_homework_review()`, `HomeworkAssignment` | `TC-AI-HW-02` |
 | Part 6 | `REQ-AI-HW-03` | Student privacy isolation vs. Lecturer cohort matrix | `UC-07` | `GeminiAIService` | `HomeworkSubmission`, `HomeworkController` | `TC-AI-HW-03` |

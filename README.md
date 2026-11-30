@@ -26,8 +26,10 @@
    - Tagged **`Question`** vs **`Suggestion`** stream with optional *"Post Anonymously to Peers"* masking (lecturer always sees real student identity), **1-level replies**, **"Mark as Answer / Resolved"**, pinning, and atomic upvotes, remaining open after lecture closure. The **projector view** shows each non-anonymous author's name (or `Anonymous Peer`) together with all replies.
 4. **Part 4 — On-the-Spot (KISS) Survey Polls:**
    - 1-click presets (`Understanding Check`, `Pace Check`, `A/B/C/D`, `Yes/No`) plus custom `2–5` option survey polls (multiple sequential polls per lecture with `Session Poll History`), blind pre-vote option counts, and DB-enforced single-vote protection.
-5. **Part 5 — Gemini Lecture Video & Transcript Summary:**
-   - Accepts `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` recordings; processed exclusively via **Google Gemini (default `gemini-3.5-flash-lite`, configurable via `GEMINI_MODEL`; automatic retry/fallback to `gemini-3.5-flash` → `gemini-3.1-flash-lite` on 503/429/404)** into a 4-section **`DRAFT`** (Executive Summary, Key Technical Concepts, Topic Timeline, Next-Class Action Items) for lecturer review before publishing.
+5. **Part 5 — Gemini Lecture Video & Transcript Summary + Private Lecturer Teaching Review:**
+   - Accepts `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` recordings; processed exclusively via **Google Gemini (default `gemini-3.5-flash-lite`, configurable via `GEMINI_MODEL`; automatic retry/fallback to `gemini-3.5-flash` → `gemini-3.1-flash-lite` on 503/429/404)** into two outputs in one pass:
+     - **Student Material Summary (`DRAFT` → `PUBLISHED`):** 4-section editable draft (Executive Summary, Key Technical Concepts, Topic Timeline, Next-Class Action Items) reviewed by the lecturer before publishing to students.
+     - **Private Lecturer Teaching-Quality Review (`teaching_review`, lecturer-only):** constructive review of the lesson delivery covering overall teaching assessment, what went well, what did not go well / areas to improve, and concrete actionable recommendations for the next lecture—stored separately and **never exposed to students**.
 6. **Part 6 — Batch Homework Review (`0–100`) & Anonymized Peer Insights:**
    - Dual submission via **public GitHub repository URL** or code/file upload; lecturer triggers **batch cohort evaluation** via **Google Gemini** (same model chain as Part 5), issuing each student a **`0–100` numeric score**, focused qualitative feedback paragraph, and anonymized class comparison (no peer code/identity leakage) alongside a full unmasked lecturer cohort matrix. Lecturers can attach a PDF/PPTX assignment document; when it has no explicit rubric, Gemini first derives a 100-point rubric and applies it to every student. Mistakes shared by 2+ submissions are reported as class-wide (*"most students in the class made the same mistake on Question X"*), individual ones stay individual.
    - **Deadlines:** assignments have an optional future-only due date + time (past-due submissions are rejected); lecturers can edit/delete assignments, and students can delete and resubmit their own submission before the deadline.
@@ -68,6 +70,6 @@
 - [x] **7.** Main software components ([sdd.md](./docs/sdd.md))
 - [x] **8.** Low-level class diagrams, sequence diagrams & API contracts ([edd.md](./docs/edd.md))
 - [x] **9.** Testing strategy & traceability matrix ([stp-std.md](./docs/stp-std.md))
-- [x] **10.** Implement & test the containerized Django + PostgreSQL 16 web app (`smartclass/`, `classroom/`, `Dockerfile`, `docker-compose.yml` — 35 `pytest` tests passing + 3 opt-in live-Gemini tests (all verified live) in Docker)
+- [x] **10.** Implement & test the containerized Django + PostgreSQL 16 web app (`smartclass/`, `classroom/`, `Dockerfile`, `docker-compose.yml` — 36 `pytest` tests passing + 3 opt-in live-Gemini tests (all verified live) in Docker)
 - [ ] **11.** Perform 10-minute live demo in class (~25/11/2026)
 - [ ] **12.** Finalize conclusion & results write-up
