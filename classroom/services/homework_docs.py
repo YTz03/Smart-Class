@@ -3,10 +3,9 @@ import pathlib
 from urllib.parse import quote
 
 from docx import Document as DocxDocument
-from pptx import Presentation
-from pypdf import PdfReader
 
 from classroom.models import HomeworkAssignment
+from classroom.services.document_text import DocumentTextExtractor
 from classroom.services.errors import ValidationProblemError
 
 
@@ -63,10 +62,8 @@ class HomeworkDocService:
         try:
             if ext in (".txt", ".md"):
                 text = raw_bytes.decode("utf-8-sig", errors="replace").strip()
-            elif ext == ".pdf":
-                text = cls._extract_pdf_text(raw_bytes)
-            elif ext == ".pptx":
-                text = cls._extract_pptx_text(raw_bytes)
+            elif ext in (".pdf", ".pptx"):
+                text = cls._extract_paged_text(ext, raw_bytes)
             elif ext == ".docx":
                 text = cls._extract_docx_text(raw_bytes)
             else:
@@ -76,44 +73,12 @@ class HomeworkDocService:
         return text[: cls.MAX_EXTRACTED_CHARS]
 
     @staticmethod
-    def _extract_pdf_text(raw_bytes: bytes) -> str:
-        reader = PdfReader(io.BytesIO(raw_bytes))
-        pages = []
-        for idx, page in enumerate(reader.pages, start=1):
-            content = (page.extract_text() or "").strip()
-            if content:
-                pages.append(f"[Page {idx}]\n{content}")
-        return "\n\n".join(pages)
-
-    @classmethod
-    def _extract_pptx_text(cls, raw_bytes: bytes) -> str:
-        prs = Presentation(io.BytesIO(raw_bytes))
-        slides_out = []
-        for idx, slide in enumerate(prs.slides, start=1):
-            parts: list[str] = []
-            cls._collect_shapes_text(slide.shapes, parts)
-            if slide.has_notes_slide and slide.notes_slide.notes_text_frame:
-                notes = slide.notes_slide.notes_text_frame.text.strip()
-                if notes:
-                    parts.append(f"[Speaker Notes]\n{notes}")
-            if parts:
-                slides_out.append(f"[Slide {idx}]\n" + "\n".join(parts))
-        return "\n\n".join(slides_out)
-
-    @classmethod
-    def _collect_shapes_text(cls, shapes, parts: list[str]) -> None:
-        for shape in shapes:
-            if getattr(shape, "has_text_frame", False):
-                txt = shape.text_frame.text.strip()
-                if txt:
-                    parts.append(txt)
-            if getattr(shape, "has_table", False):
-                for row in shape.table.rows:
-                    cells = [c.text.strip() for c in row.cells if c.text.strip()]
-                    if cells:
-                        parts.append(" | ".join(cells))
-            if hasattr(shape, "shapes"):
-                cls._collect_shapes_text(shape.shapes, parts)
+    def _extract_paged_text(ext: str, raw_bytes: bytes) -> str:
+        label = "Page" if ext == ".pdf" else "Slide"
+        document = DocumentTextExtractor.extract(ext, raw_bytes)
+        return "\n\n".join(
+            f"[{label} {page.number}]\n{page.text}" for page in document.pages
+        )
 
     @staticmethod
     def _extract_docx_text(raw_bytes: bytes) -> str:

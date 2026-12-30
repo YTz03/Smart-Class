@@ -142,7 +142,11 @@ classroom/
 │   └── _student_tutor.html            # new
 ├── management/commands/seed_demo.py   # edit: valid IDs, sample material
 ├── tests.py                           # edit: identify students through the cookie
-├── conftest.py                        # new: shared test helpers
+├── conftest.py, testing.py            # new: shared test helpers
+├── testdata/                          # new: Hebrew PDF sample
+├── test_seed_demo.py                  # new
+├── test_tutor_models.py               # new
+├── test_grading_privacy.py            # new
 ├── test_document_text.py              # new
 ├── test_gemini_client.py              # new
 ├── test_lesson_materials.py           # new

@@ -114,6 +114,48 @@ class GeminiUnavailableError(SmartClassError):
     type_uri = "https://smartclass.local/errors/gemini-unavailable"
 
 
+class TutorLessonClosedError(SmartClassError):
+    status = 409
+    title = "Lesson Not Open"
+    error_code = "TUTOR_LESSON_CLOSED"
+    type_uri = "https://smartclass.local/errors/tutor-lesson-closed"
+
+
+class TutorNoMaterialsError(SmartClassError):
+    status = 409
+    title = "Lesson Has No Materials"
+    error_code = "TUTOR_NO_MATERIALS"
+    type_uri = "https://smartclass.local/errors/tutor-no-materials"
+
+
+class TutorAnswerInProgressError(SmartClassError):
+    status = 409
+    title = "Answer In Progress"
+    error_code = "TUTOR_ANSWER_IN_PROGRESS"
+    type_uri = "https://smartclass.local/errors/tutor-answer-in-progress"
+
+
+class TutorDraftNotAvailableError(SmartClassError):
+    status = 409
+    title = "Draft Not Available"
+    error_code = "TUTOR_DRAFT_NOT_AVAILABLE"
+    type_uri = "https://smartclass.local/errors/tutor-draft-not-available"
+
+
+class TutorDailyLimitError(SmartClassError):
+    status = 429
+    title = "Daily Limit Reached"
+    error_code = "TUTOR_DAILY_LIMIT"
+    type_uri = "https://smartclass.local/errors/tutor-daily-limit"
+
+
+class TutorBusyError(SmartClassError):
+    status = 503
+    title = "Tutor Busy"
+    error_code = "TUTOR_BUSY"
+    type_uri = "https://smartclass.local/errors/tutor-busy"
+
+
 class ProblemDetailsErrorHandler:
     @staticmethod
     def build_payload(

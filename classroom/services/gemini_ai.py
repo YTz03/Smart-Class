@@ -1,5 +1,5 @@
-import os
 import pathlib
+import re
 import tempfile
 import time
 from django.conf import settings
@@ -8,12 +8,18 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from classroom.models import HomeworkAssignment, HomeworkSubmission, LectureSession
+from classroom.models import (
+    CourseRosterEntry,
+    HomeworkAssignment,
+    HomeworkSubmission,
+    LectureSession,
+)
 from classroom.services.errors import (
     BadRequestProblemError,
     GeminiUnavailableError,
     ValidationProblemError,
 )
+from classroom.services.gemini_client import GeminiClient
 from classroom.services.github_repo import GitHubRepoService
 
 TEXT_SUMMARY_EXTS = {".vtt", ".srt", ".txt"}
@@ -81,7 +87,7 @@ class SessionSummaryWithReviewSchema(SessionSummaryDraftSchema):
 
 
 class StudentSubmissionReviewSchema(BaseModel):
-    student_id: str = Field(description="Exact student_id string from the input.")
+    student_label: str = Field(description="Exact submission label from the input, e.g. S1.")
     score: int = Field(
         ge=0,
         le=100,
@@ -116,56 +122,60 @@ class HomeworkBatchReviewSchema(BaseModel):
 
 
 class GeminiAIService:
-    FALLBACK_MODELS = (
-        "gemini-3.5-flash",
-        "gemini-3.1-flash-lite",
-    )
+    FALLBACK_MODELS = GeminiClient.FALLBACK_MODELS
 
     @staticmethod
     def _get_client() -> genai.Client:
-        raw_key = getattr(settings, "GEMINI_API_KEY", None)
-        if raw_key is None:
-            raw_key = os.environ.get("GEMINI_API_KEY", "")
-        api_key = str(raw_key).strip()
-        if not api_key:
-            raise GeminiUnavailableError(
-                "GEMINI_API_KEY is not configured; synthetic AI fallback is disabled."
-            )
-        return genai.Client(api_key=api_key)
+        return GeminiClient.get_client()
 
     @classmethod
-    def _generate_content_with_fallback(cls, client, contents, config):
-        primary = str(
-            getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
-            or "gemini-3.5-flash-lite"
-        ).strip()
-        candidates = list(dict.fromkeys([primary, *cls.FALLBACK_MODELS]))
-        last_exc: Exception | None = None
-        for idx, model in enumerate(candidates):
-            for attempt in range(2):
-                try:
-                    return client.models.generate_content(
-                        model=model,
-                        contents=contents,
-                        config=config,
-                    )
-                except Exception as exc:
-                    last_exc = exc
-                    msg = str(exc).lower()
-                    is_busy = (
-                        "503" in msg
-                        or "unavailable" in msg
-                        or "high demand" in msg
-                        or "429" in msg
-                    )
-                    is_missing_model = "404" in msg or "not_found" in msg
-                    if is_busy and attempt == 0:
-                        time.sleep(1.5)
-                        continue
-                    if (is_busy or is_missing_model) and idx < len(candidates) - 1:
-                        break
-                    raise
-        raise last_exc  # type: ignore[misc]
+    def _generate_content_with_fallback(cls, client, contents, config, total_seconds=None):
+        return GeminiClient.generate(
+            contents,
+            config,
+            total_seconds=(
+                settings.GEMINI_LONG_DEADLINE_SECONDS
+                if total_seconds is None
+                else total_seconds
+            ),
+            attempt_seconds=settings.GEMINI_LONG_ATTEMPT_TIMEOUT_SECONDS,
+            client=client,
+        )
+
+    @staticmethod
+    def _redact_identities(text: str, submissions, names_by_sid: dict) -> str:
+        """Hide the participants' recorded IDs, full names and repository URLs."""
+        for sub in submissions:
+            match = re.search(
+                r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?=\.git|[/?#]|$)",
+                sub.github_url or "",
+                re.IGNORECASE,
+            )
+            if match:
+                owner, repo = (re.escape(part) for part in match.groups())
+                text = re.sub(
+                    rf"(?:(?:https?://|git@)?(?:www\.)?github\.com[/:])?"
+                    rf"(?<![A-Za-z0-9_.-]){owner}/{repo}(?![A-Za-z0-9_-])(?:\.git)?",
+                    "[repository]",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+        values: set[str] = set()
+        for sub in submissions:
+            values.update(
+                (sub.student_id, sub.student_name, names_by_sid.get(sub.student_id, ""))
+            )
+        # Longest first, so a full name is replaced before any shorter name inside it.
+        for value in sorted((v.strip() for v in values if v and v.strip()), key=len, reverse=True):
+            pattern = r"\s+".join(re.escape(word) for word in value.split())
+            # "_" counts as a boundary: IDs often appear in names like ex1_123456789.
+            text = re.sub(
+                rf"(?<![^\W_]){pattern}(?![^\W_])",
+                "[student]",
+                text,
+                flags=re.IGNORECASE,
+            )
+        return text
 
     @classmethod
     def generate_session_summary_draft(
@@ -241,13 +251,19 @@ class GeminiAIService:
 
         uploaded_remote = None
         client = None
+        deadline = time.monotonic() + settings.GEMINI_LONG_DEADLINE_SECONDS
         try:
             client = cls._get_client()
             contents: list | str
             if media_temp_path is not None:
-                uploaded_remote = client.files.upload(
-                    file=str(media_temp_path),
-                    config=types.UploadFileConfig(mime_type=media_mime),
+                uploaded_remote = GeminiClient.upload_file(
+                    client,
+                    str(media_temp_path),
+                    media_mime,
+                    timeout_seconds=min(
+                        settings.GEMINI_LONG_ATTEMPT_TIMEOUT_SECONDS,
+                        deadline - time.monotonic(),
+                    ),
                 )
                 contents = (
                     [uploaded_remote, prompt, text_payload]
@@ -264,6 +280,7 @@ class GeminiAIService:
                     response_mime_type="application/json",
                     response_schema=SessionSummaryWithReviewSchema,
                 ),
+                total_seconds=deadline - time.monotonic(),
             )
             parsed = SessionSummaryWithReviewSchema.model_validate_json(response.text)
             draft_dict = SessionSummaryDraftSchema.model_validate(
@@ -280,10 +297,7 @@ class GeminiAIService:
             if media_temp_path is not None:
                 media_temp_path.unlink(missing_ok=True)
             if client is not None and uploaded_remote is not None:
-                try:
-                    client.files.delete(name=uploaded_remote.name)
-                except Exception:
-                    pass
+                GeminiClient.delete_file(client, uploaded_remote.name)
 
         session.video_summary_draft = draft_dict
         session.teaching_review = teaching_review_dict
@@ -349,8 +363,20 @@ class GeminiAIService:
                 "At least one student submission is required before running batch review."
             )
 
+        # Only neutral labels are sent to the AI; results are matched back in code.
+        by_label = {f"S{n}": sub for n, sub in enumerate(submissions, start=1)}
+        names_by_sid = dict(
+            CourseRosterEntry.objects.filter(
+                course_id=assignment.course_id,
+                student_id__in=[sub.student_id for sub in submissions],
+            ).values_list("student_id", "full_name")
+        )
+
+        def redact(text: str) -> str:
+            return cls._redact_identities(text, submissions, names_by_sid)
+
         submission_bundles: list[str] = []
-        for sub in submissions:
+        for label, sub in by_label.items():
             sub.fetch_error = ""
             content_for_ai = sub.code_content
             if sub.submission_type == HomeworkSubmission.SubmissionType.GITHUB_URL:
@@ -361,11 +387,14 @@ class GeminiAIService:
                     sub.code_content = content_for_ai
                 except Exception as exc:
                     sub.fetch_error = str(exc)
-                    content_for_ai = f"[REPOSITORY FETCH ERROR: {sub.fetch_error}]"
+                    # The error text names the repository owner, so it is not sent.
+                    content_for_ai = (
+                        "[REPOSITORY FETCH ERROR: the repository could not be read]"
+                    )
             sub.save(update_fields=["code_content", "fetch_error"])
             submission_bundles.append(
-                f"--- STUDENT_ID: {sub.student_id} | NAME: {sub.student_name} | TYPE: {sub.submission_type} ---\n"
-                f"{content_for_ai}\n"
+                f"--- SUBMISSION {label} | TYPE: {sub.submission_type} ---\n"
+                f"{redact(content_for_ai)}\n"
             )
 
         prompt_section = (assignment.prompt or "").strip() or (
@@ -380,15 +409,16 @@ class GeminiAIService:
             )
 
         batch_prompt = (
-            f"You are grading homework assignment '{assignment.title}' for course '{assignment.course.title}'.\n"
-            f"Assignment Prompt / Rubric:\n{prompt_section}\n\n"
+            f"You are grading homework assignment '{redact(assignment.title)}' "
+            f"for course '{redact(assignment.course.title)}'.\n"
+            f"Assignment Prompt / Rubric:\n{redact(prompt_section)}\n\n"
             "Carefully inspect every student's submitted work requirement-by-requirement against the rubric/assignment instructions, "
             "and compare ALL submissions across the entire class cohort.\n"
             "Rules:\n"
             "1. If the lecturer provided only the student-facing assignment instructions/PDF without explicit point weights or grading instructions, "
             "FIRST derive a clear, structured 100-point grading rubric from the assignment's stated problem definition, algorithm steps, edge cases, "
             "performance/design requirements, and To-Do deliverables, and apply that exact same rubric to grade every student.\n"
-            "2. Grade strictly and consistently against what each student actually submitted: assign each student_id "
+            "2. Grade strictly and consistently against what each student actually submitted: assign each submission label "
             "an integer score from 0 to 100. Award consistent partial credit across students—if two students have the same "
             "functional implementation and make the same mistake/omission on a part, they MUST receive the exact same points on that part.\n"
             "3. Count across all submitted students how many students actually made each mistake:\n"
@@ -399,11 +429,13 @@ class GeminiAIService:
             "5. Write anonymized_peer_insight comparing this student accurately to the actual class average (explicitly state whether "
             "their score is above, around, or below the batch average) and calling out shared class-wide mistakes vs. individual strengths/gaps, "
             "with ZERO classmate names, student IDs, or repository URLs.\n"
+            "Submissions are identified only by labels (S1, S2, ...). Return each label in student_label and "
+            "never mention any label in feedback, insights, or the summary.\n"
             "6. Summarize overall class performance and common shared mistakes per part in cohort_summary.\n"
             "7. If a submission has a REPOSITORY FETCH ERROR, assign score 0 and note the inaccessible repo clearly.\n"
             "8. Return strictly valid JSON matching this exact structure:\n"
             '{"cohort_summary": "overall class performance summary string", '
-            '"reviews": [{"student_id": "exact student_id string", "score": 90, '
+            '"reviews": [{"student_label": "S1", "score": 90, '
             '"qualitative_feedback": "feedback paragraph", '
             '"anonymized_peer_insight": "anonymized relative insight"}]}\n\n'
             + "\n".join(submission_bundles)
@@ -412,6 +444,7 @@ class GeminiAIService:
         pdf_temp_path: pathlib.Path | None = None
         uploaded_pdf = None
         client = None
+        deadline = time.monotonic() + settings.GEMINI_LONG_DEADLINE_SECONDS
         try:
             client = cls._get_client()
             contents: list | str = batch_prompt
@@ -428,9 +461,14 @@ class GeminiAIService:
                     ) as tmp:
                         tmp.write(pdf_bytes)
                         pdf_temp_path = pathlib.Path(tmp.name)
-                    uploaded_pdf = client.files.upload(
-                        file=str(pdf_temp_path),
-                        config=types.UploadFileConfig(mime_type="application/pdf"),
+                    uploaded_pdf = GeminiClient.upload_file(
+                        client,
+                        str(pdf_temp_path),
+                        "application/pdf",
+                        timeout_seconds=min(
+                            settings.GEMINI_LONG_ATTEMPT_TIMEOUT_SECONDS,
+                            deadline - time.monotonic(),
+                        ),
                     )
                     contents = [uploaded_pdf, batch_prompt]
 
@@ -441,6 +479,7 @@ class GeminiAIService:
                     response_mime_type="application/json",
                     response_schema=HomeworkBatchReviewSchema,
                 ),
+                total_seconds=deadline - time.monotonic(),
             )
             parsed = HomeworkBatchReviewSchema.model_validate_json(response.text)
         except GeminiUnavailableError:
@@ -457,22 +496,24 @@ class GeminiAIService:
             if pdf_temp_path is not None:
                 pdf_temp_path.unlink(missing_ok=True)
             if client is not None and uploaded_pdf is not None:
-                try:
-                    client.files.delete(name=uploaded_pdf.name)
-                except Exception:
-                    pass
+                GeminiClient.delete_file(client, uploaded_pdf.name)
 
-        review_by_sid = {r.student_id: r for r in parsed.reviews}
-        scored_values = [r.score for r in parsed.reviews]
-        avg_score = (
-            round(sum(scored_values) / len(scored_values), 1)
-            if scored_values
-            else 0.0
-        )
+        matched: dict[str, StudentSubmissionReviewSchema] = {}
+        for review in parsed.reviews:
+            label = review.student_label.strip().upper()
+            if label in by_label:
+                matched.setdefault(label, review)  # a repeated label is ignored
+        if not matched:
+            assignment.analysis_status = HomeworkAssignment.AnalysisStatus.FAILED
+            assignment.save(update_fields=["analysis_status"])
+            raise GeminiUnavailableError(
+                "The AI reply did not match any submission. Please run the review again."
+            )
+        avg_score = round(sum(r.score for r in matched.values()) / len(matched), 1)
 
         with transaction.atomic():
-            for sub in submissions:
-                rev = review_by_sid.get(sub.student_id)
+            for label, sub in by_label.items():
+                rev = matched.get(label)
                 if rev is not None:
                     sub.score = rev.score
                     sub.qualitative_feedback = rev.qualitative_feedback
@@ -487,7 +528,7 @@ class GeminiAIService:
             assignment.cohort_summary = {
                 "summary": parsed.cohort_summary,
                 "average_score": avg_score,
-                "evaluated_count": len(parsed.reviews),
+                "evaluated_count": len(matched),
             }
             assignment.analysis_status = HomeworkAssignment.AnalysisStatus.COMPLETED
             assignment.results_published = True

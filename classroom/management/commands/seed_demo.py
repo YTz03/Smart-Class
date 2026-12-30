@@ -12,6 +12,17 @@ from classroom.models import (
 )
 from classroom.services import ClassroomInteractionService
 
+DANA_ID = "318920105"
+NOAM_ID = "318920113"
+YONATAN_ID = "318920121"
+MAYA_ID = "318920139"
+
+# Student IDs used by an older version of this command. They failed the Israeli
+# ID checksum, so no real data can use them; rows left by an older run are removed.
+OLD_DEMO_IDS = ["318920100", "318920200", "318920300", "318920400"]
+
+QUESTION_BODY = "Why use ONNX Runtime instead of PyTorch inside Cloud Run?"
+
 
 class Command(BaseCommand):
     help = "Seed demo lecturer, course roster, active lecture session, poll, Q&A, and homework assignment."
@@ -32,11 +43,12 @@ class Command(BaseCommand):
             defaults={"title": "Introduction to Software Engineering (OOP/OOD)"},
         )
 
+        CourseRosterEntry.objects.filter(course=course, student_id__in=OLD_DEMO_IDS).delete()
         roster_seed = [
-            ("318920100", "Dana Levi"),
-            ("318920200", "Noam Cohen"),
-            ("318920300", "יונתן צפניה"),
-            ("318920400", "Maya Mizrahi"),
+            (DANA_ID, "Dana Levi"),
+            (NOAM_ID, "Noam Cohen"),
+            (YONATAN_ID, "יונתן צפניה"),
+            (MAYA_ID, "Maya Mizrahi"),
         ]
         for sid, name in roster_seed:
             CourseRosterEntry.objects.get_or_create(
@@ -45,7 +57,7 @@ class Command(BaseCommand):
                 defaults={"full_name": name},
             )
 
-        session, created = LectureSession.objects.get_or_create(
+        session, _ = LectureSession.objects.get_or_create(
             session_code="DEMO26",
             defaults={
                 "course": course,
@@ -53,13 +65,16 @@ class Command(BaseCommand):
                 "late_cutoff_minutes": 15,
             },
         )
-        if created:
+
+        # Checked one by one (not only on creation) so a database left half-seeded
+        # by an older failed run gets the missing pieces on the next run.
+        if not Comment.objects.filter(session=session, body=QUESTION_BODY).exists():
             q = ClassroomInteractionService.post_comment(
                 session=session,
-                student_id="318920100",
+                student_id=DANA_ID,
                 student_name="Dana Levi",
                 category=Comment.Category.QUESTION,
-                body="Why use ONNX Runtime instead of PyTorch inside Cloud Run?",
+                body=QUESTION_BODY,
                 is_anonymous_to_peers=True,
             )
             ClassroomInteractionService.post_reply(
@@ -69,6 +84,8 @@ class Command(BaseCommand):
                 author_name="Lecturer",
                 body="ONNX Runtime removes ~2 GB of PyTorch overhead while running CPU inference in ~50 ms.",
             )
+
+        if not session.polls.exists():
             ClassroomInteractionService.launch_poll(
                 session=session,
                 preset_type="UNDERSTANDING",
@@ -81,9 +98,10 @@ class Command(BaseCommand):
                 "prompt": "Submit a public GitHub repo URL or Python module showing clean separation between HTTP controllers and domain services."
             },
         )
+        HomeworkSubmission.objects.filter(assignment=hw, student_id__in=OLD_DEMO_IDS).delete()
         HomeworkSubmission.objects.get_or_create(
             assignment=hw,
-            student_id="318920100",
+            student_id=DANA_ID,
             defaults={
                 "student_name": "Dana Levi",
                 "submission_type": HomeworkSubmission.SubmissionType.FILE_OR_TEXT,

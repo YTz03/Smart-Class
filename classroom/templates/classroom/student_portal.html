@@ -151,6 +151,7 @@ const identityMsgEl = document.getElementById("identity-form-msg");
 const tokenEl = document.getElementById("checkin-token");
 let autoCheckInDone = false;
 let recentCheckInUntil = 0;
+let identityReady = false;
 
 let activeStudentId = "";
 let activeStudentName = "";
@@ -328,27 +329,13 @@ document.getElementById("checkin-form").addEventListener("submit", async (e) => 
   await submitCheckIn();
 });
 
-if (tokenEl.value.trim()) {
-  submitCheckIn();
-} else {
-  identifyStudent(activeStudentId, activeStudentId ? activeStudentName : "").then((idRes) => {
-    if (activeStudentId && idRes && !idRes.ok) {
-      saveIdentityLocally("", "");
-      renderIdentityMode(false, "", "");
-      identifyStudent("", "");
-    }
-    refreshStudent();
-  });
-}
-
 document.getElementById("qa-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const { sid, sname } = getActiveIdentity();
+  const { sname } = getActiveIdentity();
   const res = await fetch(`/api/v1/sessions/${CODE}/comments/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      student_id: sid,
       student_name: sname,
       category: document.getElementById("qa-cat").value,
       body: document.getElementById("qa-body").value,
@@ -373,8 +360,9 @@ let appliedInitialTab = false;
 let lastCommentsSig = "";
 
 async function refreshStudent() {
-  const sid = encodeURIComponent(activeStudentId);
-  const res = await fetch(`/api/v1/sessions/${CODE}/live-state/?portal=student&student_id=${sid}`);
+  // The server knows the student only by its cookie, so wait until it is set.
+  if (!identityReady) return;
+  const res = await fetch(`/api/v1/sessions/${CODE}/live-state/?portal=student`);
   if (!res.ok) return;
   const data = await res.json();
 
@@ -503,11 +491,10 @@ async function refreshStudent() {
         btn.className = "btn btn-outline-primary w-100 text-start mb-2 py-2";
         btn.textContent = opt.label;
         btn.onclick = async () => {
-          const { sid: s } = getActiveIdentity();
           await fetch(`/api/v1/polls/${p.id}/vote/`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ student_id: s, option_id: opt.id }),
+            body: JSON.stringify({ option_id: opt.id }),
           });
           refreshStudent();
         };
@@ -581,7 +568,7 @@ async function refreshStudent() {
         repSend.className = "btn btn-outline-primary";
         repSend.textContent = "Reply";
         const sendReply = async () => {
-          const { sid: s, sname } = getActiveIdentity();
+          const { sname } = getActiveIdentity();
           const text = repIn.value.trim();
           if (!text) return;
           repSend.disabled = true;
@@ -589,7 +576,7 @@ async function refreshStudent() {
             const repRes = await fetch(`/api/v1/comments/${c.id}/replies/`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ portal: "student", author_id: s, author_name: sname, body: text }),
+              body: JSON.stringify({ portal: "student", author_name: sname, body: text }),
             });
             if (repRes.ok) {
               repIn.value = "";
@@ -627,11 +614,10 @@ async function refreshStudent() {
         upBtn.textContent = `Upvote (${c.upvotes})`;
         upBtn.onclick = async () => {
           upBtn.disabled = true;
-          const { sid: s } = getActiveIdentity();
           await fetch(`/api/v1/comments/${c.id}/upvote/`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ student_id: s }),
+            body: JSON.stringify({}),
           });
           lastCommentsSig = "";
           refreshStudent();
@@ -679,7 +665,31 @@ async function refreshStudent() {
   }
 }
 
-refreshStudent();
+async function syncIdentity() {
+  const idRes = await identifyStudent(activeStudentId, activeStudentId ? activeStudentName : "");
+  if (activeStudentId && !idRes.ok) {
+    saveIdentityLocally("", "");
+    renderIdentityMode(false, "", "");
+    await identifyStudent("", "");
+  }
+}
+
+async function initIdentity() {
+  try {
+    if (tokenEl.value.trim()) {
+      // A successful check-in sets the cookie itself; otherwise identify the saved ID.
+      await submitCheckIn();
+      if (!autoCheckInDone && activeStudentId) await syncIdentity();
+    } else {
+      await syncIdentity();
+    }
+  } finally {
+    identityReady = true;
+    refreshStudent();
+  }
+}
+
+initIdentity();
 setInterval(refreshStudent, 2000);
 </script>
 {% endblock %}

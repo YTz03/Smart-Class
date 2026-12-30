@@ -1,5 +1,6 @@
 from .attendance_reg import AttendanceRegistrationService
 from .attendance_token import AttendanceTokenService
+from .document_text import DocumentTextExtractor, ExtractedDocument, PageText
 from .errors import (
     BadRequestProblemError,
     ConflictProblemError,
@@ -15,11 +16,18 @@ from .errors import (
     SessionClosedError,
     SmartClassError,
     TokenExpiredError,
+    TutorAnswerInProgressError,
+    TutorBusyError,
+    TutorDailyLimitError,
+    TutorDraftNotAvailableError,
+    TutorLessonClosedError,
+    TutorNoMaterialsError,
     UnreadablePhotoError,
     ValidationProblemError,
 )
 from .exports import SpreadsheetExportService
 from .gemini_ai import GeminiAIService
+from .gemini_client import GeminiClient
 from .github_repo import GitHubRepoService
 from .homework_docs import HomeworkDocService
 from .interactions import ClassroomInteractionService
@@ -34,15 +42,19 @@ __all__ = [
     "ClassroomInteractionService",
     "ConflictProblemError",
     "DeviceLockedError",
+    "DocumentTextExtractor",
     "DuplicateCheckInError",
     "DuplicateVoteError",
+    "ExtractedDocument",
     "ForbiddenProblemError",
     "GeminiAIService",
+    "GeminiClient",
     "GeminiUnavailableError",
     "GitHubRepoError",
     "GitHubRepoService",
     "HomeworkDocService",
     "NotFoundProblemError",
+    "PageText",
     "PhotoHeadcountService",
     "PollClosedError",
     "ProblemDetailsErrorHandler",
@@ -52,6 +64,12 @@ __all__ = [
     "SpreadsheetExportService",
     "StudentIdentityValidator",
     "TokenExpiredError",
+    "TutorAnswerInProgressError",
+    "TutorBusyError",
+    "TutorDailyLimitError",
+    "TutorDraftNotAvailableError",
+    "TutorLessonClosedError",
+    "TutorNoMaterialsError",
     "UnreadablePhotoError",
     "ValidationProblemError",
 ]

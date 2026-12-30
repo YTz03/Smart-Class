@@ -44,6 +44,7 @@ from classroom.services import (
     SpreadsheetExportService,
     StudentIdentityValidator,
 )
+from classroom.testing import student_client
 
 User = get_user_model()
 
@@ -209,7 +210,7 @@ def test_tc_core_03_student_id_and_name_required():
     assert r3.status_code == 403
 
     # Enrolled student omitting student_name still gets validation error (422)
-    r3b = client.post(
+    r3b = student_client("318920105").post(
         f"/api/v1/homework/{hw.id}/submit/",
         data=json.dumps({"student_id": "318920105", "student_name": "", "code_content": "print(1)"}),
         content_type="application/json",
@@ -279,7 +280,8 @@ def test_tc_att_01_rolling_15s_qr_pin_and_grace_window():
     assert attend_res.status_code == 200
     attend_html = attend_res.content.decode("utf-8")
     assert f'value="{token_b100}"' in attend_html
-    assert "if (tokenEl.value.trim()) {\n  submitCheckIn();\n}" in attend_html
+    assert "if (tokenEl.value.trim()) {\n      // A successful check-in sets the cookie itself; otherwise identify the saved ID.\n      await submitCheckIn();" in attend_html
+    assert "\ninitIdentity();\n" in attend_html
 
     # First-time student (no saved cookies) gets an extra 15s grace window (bucket - 2) for QR scan
     ok_extra, m_extra = AttendanceTokenService.verify_token_or_pin(
@@ -597,8 +599,8 @@ def test_tc_qa_01_tagged_comments_and_peer_anonymity():
     assert locked_data["student_access"]["allowed"] is False
     assert locked_data["comments"] == []
 
-    stu_data = anon_client.get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920204"
+    stu_data = student_client("318920204").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert stu_data["student_access"]["allowed"] is True
     authors_stu = {c["body"]: c["author_display"] for c in stu_data["comments"]}
@@ -676,18 +678,18 @@ def test_tc_qa_02_replies_resolution_pin_and_concurrent_upvotes():
     assert comment.upvotes == 26
 
     # HTTP duplicate upvote from the same enrolled student returns 409 and sets has_upvoted=True
-    r_dup_http = Client().post(
+    r_dup_http = student_client("318920105").post(
         f"/api/v1/comments/{comment.id}/upvote/",
         data=json.dumps({"student_id": "318920105"}),
         content_type="application/json",
     )
     assert r_dup_http.status_code == 409
 
-    c_state_voted = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?portal=student&student_id=318920105"
+    c_state_voted = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/?portal=student"
     ).json()["comments"][0]
-    c_state_other = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?portal=student&student_id=318920204"
+    c_state_other = student_client("318920204").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/?portal=student"
     ).json()["comments"][0]
     assert c_state_voted["has_upvoted"] is True
     assert c_state_other["has_upvoted"] is False
@@ -723,7 +725,7 @@ def test_tc_qa_02_replies_resolution_pin_and_concurrent_upvotes():
 def test_tc_qa_03_live_to_offline_continuity():
     prof = _create_lecturer("prof_qa3")
     _, session = _create_course_and_session(prof, "QA3")
-    c_client = Client()
+    c_client = student_client("318920105")
     prof_client = Client()
     prof_client.force_login(prof)
 
@@ -764,7 +766,7 @@ def test_tc_qa_03_live_to_offline_continuity():
     stu_comments = {
         c["body"]: c
         for c in c_client.get(
-            f"/api/v1/sessions/{session.session_code}/live-state/?portal=student&student_id=318920105"
+            f"/api/v1/sessions/{session.session_code}/live-state/?portal=student"
         ).json()["comments"]
     }
     for sc in stu_comments.values():
@@ -855,8 +857,8 @@ def test_tc_poll_01_presets_and_custom_survey_validation():
     )
     assert r_mixed.status_code == 201
     assert [o["label"] for o in r_mixed.json()["options"]] == ["Opt A", "Opt B", "Opt C"]
-    stu_state = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    stu_state = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert [o["label"] for o in stu_state["active_poll"]["options"]] == ["Opt A", "Opt B", "Opt C"]
 
@@ -914,8 +916,8 @@ def test_tc_poll_02_single_active_poll_and_history():
     assert p1.is_active is False
     assert p2.is_active is True
 
-    state = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    state = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert state["active_poll"]["id"] == p2.id
     assert [hp["id"] for hp in state["poll_history"]] == [p1.id]
@@ -927,7 +929,7 @@ def test_tc_poll_03_blind_pre_vote_and_single_vote_enforcement():
     _, session = _create_course_and_session(prof, "POL3")
     poll = ClassroomInteractionService.launch_poll(session, preset_type="YESNO", question="Ready?")
     yes_opt = poll.options.first()
-    stu_client = Client()
+    stu_client = student_client("318920105")
 
     # Before voting: tallies hidden
     pre = stu_client.get(f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105").json()
@@ -1040,8 +1042,8 @@ def test_tc_ai_sum_03_draft_publish_visibility_gate(settings):
         )
 
     # Hidden from student while DRAFT
-    stu_before = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    stu_before = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert stu_before["summary_status"] == "DRAFT"
     assert stu_before["published_summary"] is None
@@ -1060,8 +1062,8 @@ def test_tc_ai_sum_03_draft_publish_visibility_gate(settings):
     )
     assert res_pub.status_code == 200
 
-    stu_after = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    stu_after = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert stu_after["summary_status"] == "PUBLISHED"
     assert stu_after["published_summary"]["executive_summary"] == "Edited final summary"
@@ -1071,8 +1073,8 @@ def test_tc_ai_sum_03_draft_publish_visibility_gate(settings):
     assert res_del.status_code == 200
     assert res_del.json()["summary_status"] == "NONE"
 
-    stu_deleted = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    stu_deleted = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert stu_deleted["summary_status"] == "NONE"
     assert stu_deleted["published_summary"] is None
@@ -1140,8 +1142,8 @@ def test_tc_ai_sum_04_private_teaching_review_and_student_isolation(settings):
         f"Transitions were abrupt ({critique_marker})."
     ]
 
-    stu_res = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    stu_res = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     )
     assert stu_res.status_code == 200
     stu_raw = stu_res.content.decode("utf-8")
@@ -1176,7 +1178,7 @@ def test_tc_ai_hw_01_dual_submission_and_github_filter():
     course, _ = _create_course_and_session(prof, "HW1")
     hw = HomeworkAssignment.objects.create(course=course, title="OOP HW", prompt="Build services")
 
-    stu_client = Client()
+    stu_client = student_client("318920105")
     r_git = stu_client.post(
         f"/api/v1/homework/{hw.id}/submit/",
         data=json.dumps(
@@ -1190,7 +1192,7 @@ def test_tc_ai_hw_01_dual_submission_and_github_filter():
     )
     assert r_git.status_code == 201
 
-    r_txt = stu_client.post(
+    r_txt = student_client("318920204").post(
         f"/api/v1/homework/{hw.id}/submit/",
         data=json.dumps(
             {
@@ -1254,13 +1256,13 @@ def test_tc_ai_hw_02_and_03_batch_0_to_100_grading_and_privacy_isolation(setting
             "cohort_summary": "Strong service separation across top quartile; minor error-handling gaps.",
             "reviews": [
                 {
-                    "student_id": "318920105",
+                    "student_label": "S1",
                     "score": 92,
                     "qualitative_feedback": "Excellent layered OOP architecture with clear tests.",
                     "anonymized_peer_insight": "Your separation of concerns placed in the top 25% of the cohort.",
                 },
                 {
-                    "student_id": "318920204",
+                    "student_label": "S2",
                     "score": 68,
                     "qualitative_feedback": "Functional baseline, but missing domain classes and validation.",
                     "anonymized_peer_insight": "70% of the cohort included dedicated validation helpers.",
@@ -1285,7 +1287,7 @@ def test_tc_ai_hw_02_and_03_batch_0_to_100_grading_and_privacy_isolation(setting
     assert len(batch_data["submissions"]) == 2
 
     # Privacy isolation: Dana's review contains ZERO trace of Noam or Noam's code/score
-    res_dana = Client().get(f"/api/v1/homework/{hw.id}/my-review/?student_id=318920105")
+    res_dana = student_client("318920105").get(f"/api/v1/homework/{hw.id}/my-review/?student_id=318920105")
     assert res_dana.status_code == 200
     body_text = res_dana.content.decode("utf-8")
     dana_json = res_dana.json()
@@ -1317,13 +1319,13 @@ def test_tc_ai_hw_05_prompt_contains_rubric_and_shared_mistake_rules(settings):
             "cohort_summary": "Both students made the same mistake on Q2.",
             "reviews": [
                 {
-                    "student_id": "318920105",
+                    "student_label": "S1",
                     "score": 70,
                     "qualitative_feedback": "Q2 wrong.",
                     "anonymized_peer_insight": "Around the class average.",
                 },
                 {
-                    "student_id": "318920204",
+                    "student_label": "S2",
                     "score": 70,
                     "qualitative_feedback": "Q2 wrong.",
                     "anonymized_peer_insight": "Around the class average.",
@@ -1354,8 +1356,10 @@ def test_tc_ai_hw_05_prompt_contains_rubric_and_shared_mistake_rules(settings):
     assert "ZERO classmate names, student IDs, or repository URLs" in sent_text
     assert "common shared mistakes per part in cohort_summary" in sent_text
     # Both submissions are in the same batch prompt
-    assert "STUDENT_ID: 318920105" in sent_text
-    assert "STUDENT_ID: 318920204" in sent_text
+    assert "SUBMISSION S1 " in sent_text
+    assert "SUBMISSION S2 " in sent_text
+    assert "318920105" not in sent_text
+    assert "318920204" not in sent_text
 
 
 @pytest.mark.django_db
@@ -1657,18 +1661,18 @@ def test_new_course_starts_empty_duplicate_rejected_and_manual_roster_crud():
     assert r_patch.json()["entry"]["full_name"] == "נועה כהן-לוי"
 
     # Old ID loses access to course & past lesson; new ID retains access & migrated history
-    old_stu = Client()
+    old_stu = student_client("201112224")
     old_sess_res = old_stu.get(
-        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student&student_id=201112224"
+        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student"
     ).json()
     assert old_sess_res["student_access"]["allowed"] is False
     assert old_sess_res["student_access"]["status"] == "NOT_ENROLLED"
     old_course_res = old_stu.post(f"/student/courses/{course.id}/", {"student_id": "201112224"})
     assert "Verify Course Access" in old_course_res.content.decode("utf-8")
 
-    new_stu = Client()
+    new_stu = student_client("201119997")
     new_sess_res = new_stu.get(
-        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student&student_id=201119997"
+        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student"
     ).json()
     assert new_sess_res["student_access"]["allowed"] is True
     assert AttendanceRecord.objects.filter(session=past_sess, student_id="201119997").exists()
@@ -1691,7 +1695,7 @@ def test_new_course_starts_empty_duplicate_rejected_and_manual_roster_crud():
     assert not AttendanceRecord.objects.filter(session__course=course, student_id="201119997").exists()
     assert not HomeworkSubmission.objects.filter(assignment__course=course, student_id="201119997").exists()
     del_sess_res = new_stu.get(
-        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student&student_id=201119997"
+        f"/api/v1/sessions/{past_sess.session_code}/live-state/?portal=student"
     ).json()
     assert del_sess_res["student_access"]["allowed"] is False
     assert del_sess_res["student_access"]["status"] == "NOT_ENROLLED"
@@ -1861,7 +1865,7 @@ def test_create_homework_with_pdf_and_pptx_documents(settings):
                 "cohort_summary": "Good adherence to attached PDF spec.",
                 "reviews": [
                     {
-                        "student_id": "318920105",
+                        "student_label": "S1",
                         "score": 88,
                         "qualitative_feedback": "Matches PDF requirements cleanly.",
                         "anonymized_peer_insight": "Above median compared to peers.",
@@ -2030,8 +2034,8 @@ def test_pre_class_prepared_polls_and_one_click_launch():
     p2_id = r2.json()["id"]
 
     # Student live state sees NO active_poll and NO poll_history for unlaunched drafts
-    stu_state = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    stu_state = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert stu_state["active_poll"] is None
     assert stu_state["poll_history"] == []
@@ -2052,8 +2056,8 @@ def test_pre_class_prepared_polls_and_one_click_launch():
     assert r_launch1.status_code == 200
     assert r_launch1.json()["is_active"] is True
 
-    stu_after1 = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    stu_after1 = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert stu_after1["active_poll"]["id"] == p1_id
     lec_after1 = client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
@@ -2062,8 +2066,8 @@ def test_pre_class_prepared_polls_and_one_click_launch():
     # 1-click launch second prepared poll -> closes first poll into history
     r_launch2 = client.post(f"/api/v1/polls/{p2_id}/launch/")
     assert r_launch2.status_code == 200
-    stu_after2 = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    stu_after2 = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert stu_after2["active_poll"]["id"] == p2_id
     assert [hp["id"] for hp in stu_after2["poll_history"]] == [p1_id]
@@ -2223,7 +2227,7 @@ def test_student_access_gate_roster_and_pending_approval():
     lec_after_rej = prof_client.get(f"/api/v1/sessions/{session.session_code}/live-state/").json()
     assert not any(r["student_id"] == "999000227" for r in lec_after_rej["attendance_rows"])
     guest2_state = guest2.get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?portal=student&student_id=999000227"
+        f"/api/v1/sessions/{session.session_code}/live-state/?portal=student"
     ).json()
     assert guest2_state["student_access"]["allowed"] is False
     assert guest2_state["student_access"]["status"] == "NOT_ENROLLED"
@@ -2319,13 +2323,13 @@ def test_student_access_gate_roster_and_pending_approval():
         data=json.dumps({"action": "reject"}),
         content_type="application/json",
     )
-    rejected_state = Client().get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?student_id=318920105"
+    rejected_state = student_client("318920105").get(
+        f"/api/v1/sessions/{session.session_code}/live-state/"
     ).json()
     assert rejected_state["student_access"]["allowed"] is False
     assert rejected_state["student_access"]["status"] == "REJECTED"
     assert rejected_state["comments"] == []
-    assert Client().post(
+    assert student_client("318920105").post(
         f"/api/v1/sessions/{session.session_code}/comments/",
         data=json.dumps({"student_id": "318920105", "student_name": "Dana Levi", "body": "Blocked"}),
         content_type="application/json",
@@ -2348,10 +2352,10 @@ def test_student_access_gate_roster_and_pending_approval():
     assert "Secret rubric prompt details" in direct.get(f"/homework/{hw.id}/student/").content.decode("utf-8")
     assert direct.get(f"/homework/{hw.id}/attachment/").status_code == 200
 
-    # 7. Same-browser logged-in lecturer opening student portal still hits student access gate,
-    #    and explicit empty student_id= ignores/clears any stale signed cookie.
+    # 7. Same-browser logged-in lecturer opening student portal still hits student access gate
+    #    (no student cookie), whatever student_id the request carries.
     prof_stu_poll = prof_client.get(
-        f"/api/v1/sessions/{session.session_code}/live-state/?portal=student&student_id="
+        f"/api/v1/sessions/{session.session_code}/live-state/?portal=student&student_id=318920105"
     ).json()
     assert prof_stu_poll["student_access"]["allowed"] is False
     assert prof_stu_poll["student_access"]["status"] == "UNIDENTIFIED"
@@ -2372,10 +2376,12 @@ def test_student_access_gate_roster_and_pending_approval():
     prof_preview_hw = prof_client.get(f"/homework/{hw.id}/student/?preview=lecturer").content.decode("utf-8")
     assert "Secret rubric prompt details" in prof_preview_hw
 
-    # Signed cookie holds 318920105 on `direct`, yet explicit ?student_id= (empty) locks cleanly
-    assert direct.get(
+    # Signed cookie holds 318920105 on `direct`; a request ID (empty here) does not override it
+    ignored = direct.get(
         f"/api/v1/sessions/{session2.session_code}/live-state/?portal=student&student_id="
-    ).json()["student_access"]["allowed"] is False
+    ).json()["student_access"]
+    assert ignored["allowed"] is True
+    assert ignored["student_id"] == "318920105"
     clear_res = direct.post(
         f"/api/v1/sessions/{session2.session_code}/identify/",
         data=json.dumps({"student_id": ""}),
@@ -2533,27 +2539,29 @@ def test_israeli_id_and_full_name_validation_everywhere():
     ).status_code == 422
 
     # 5. Q&A Comment, Reply, Upvote, Poll Vote, and Homework Submission reject invalid IDs/names
-    assert stu_client.post(
+    dana = student_client("318920105")
+    assert dana.post(
         f"/api/v1/sessions/{session.session_code}/comments/",
         data=json.dumps({"student_id": "318920105", "student_name": "Dana1", "body": "Hi"}),
         content_type="application/json",
     ).status_code == 422
-    assert stu_client.post(
+    assert dana.post(
         f"/api/v1/comments/{comment.id}/replies/",
         data=json.dumps({"portal": "student", "author_id": "318920105", "author_name": "Dana", "body": "Rep"}),
         content_type="application/json",
     ).status_code == 422
-    assert stu_client.post(
+    bad_stu = student_client("123456789")
+    assert bad_stu.post(
         f"/api/v1/comments/{comment.id}/upvote/",
         data=json.dumps({"student_id": "123456789"}),
         content_type="application/json",
     ).status_code == 403
-    assert stu_client.post(
+    assert bad_stu.post(
         f"/api/v1/polls/{poll.id}/vote/",
         data=json.dumps({"student_id": "123456789", "option_id": opt_id}),
         content_type="application/json",
     ).status_code == 403
-    assert stu_client.post(
+    assert dana.post(
         f"/api/v1/homework/{hw.id}/submit/",
         data=json.dumps({"student_id": "318920105", "student_name": "Dana", "code_content": "x = 1"}),
         content_type="application/json",
@@ -2635,7 +2643,7 @@ def test_tc_student_hub_two_level_courses_lessons_and_homework():
 
     # Student Check-In state hides PIN form once student is already checked in (PRESENT/LATE)
     before_chk = stu.get(
-        f"/api/v1/sessions/{live_sess.session_code}/live-state/?portal=student&student_id=318920105"
+        f"/api/v1/sessions/{live_sess.session_code}/live-state/?portal=student"
     ).json()
     assert before_chk["student_checkin"]["checked_in"] is False
 
@@ -2643,7 +2651,7 @@ def test_tc_student_hub_two_level_courses_lessons_and_homework():
         live_sess, "318920105", "Dana Levi", "PRESENT"
     )
     after_chk = stu.get(
-        f"/api/v1/sessions/{live_sess.session_code}/live-state/?portal=student&student_id=318920105"
+        f"/api/v1/sessions/{live_sess.session_code}/live-state/?portal=student"
     ).json()
     assert after_chk["student_checkin"]["checked_in"] is True
     assert after_chk["student_checkin"]["status"] == "PRESENT"
@@ -2922,3 +2930,147 @@ def test_tc_sec_cookie_identify_sets_secure_student_cookie(settings):
     morsel = res.cookies["smartclass_student_id"]
     assert morsel["secure"] is True
     assert morsel["httponly"] is True
+
+
+# ---------------------------------------------------------------------------
+# Student identity comes only from the signed cookie (FR-030)
+# ---------------------------------------------------------------------------
+
+DANA, NOAM = "318920105", "318920204"
+
+
+def _post_json(client, url, payload):
+    return client.post(url, data=json.dumps(payload), content_type="application/json")
+
+
+@pytest.mark.django_db
+def test_identity_request_id_ignored_in_comment_reply_and_upvote():
+    course, session = _create_course_and_session(_create_lecturer("prof_ident_qa"), "IDQA")
+    dana = student_client(DANA)
+
+    r = _post_json(dana, f"/api/v1/sessions/{session.session_code}/comments/?student_id={NOAM}",
+                   {"student_id": NOAM, "student_name": "Dana Levi", "body": "Mine?"})
+    assert r.status_code == 201
+    comment = Comment.objects.get(pk=r.json()["id"])
+    assert comment.student_id == DANA
+
+    r = _post_json(dana, f"/api/v1/comments/{comment.id}/replies/",
+                   {"portal": "student", "author_id": NOAM, "student_id": NOAM,
+                    "author_name": "Dana Levi", "body": "Reply"})
+    assert r.status_code == 201
+    assert comment.replies.get().author_id == DANA
+
+    url = f"/api/v1/comments/{comment.id}/upvote/"
+    assert _post_json(dana, url, {"student_id": NOAM}).status_code == 200
+    # A second "other" ID is still Dana voting twice; Noam's own vote is untouched.
+    assert _post_json(dana, url, {"student_id": "318920303"}).status_code == 409
+    assert _post_json(student_client(NOAM), url, {}).status_code == 200
+
+    # Without a cookie, an ID in the request grants nothing.
+    assert _post_json(Client(), url, {"student_id": "318920303"}).status_code == 403
+    assert _post_json(Client(), f"/api/v1/comments/{comment.id}/replies/",
+                      {"author_id": DANA, "body": "Spoof"}).status_code == 403
+
+
+@pytest.mark.django_db
+def test_identity_lecturer_reply_and_student_view_selected_by_portal():
+    lecturer = _create_lecturer("prof_ident_portal")
+    course, session = _create_course_and_session(lecturer, "IDPT")
+    comment = ClassroomInteractionService.post_comment(session, DANA, "Dana Levi", "QUESTION", "Q?")
+    both = student_client(NOAM)
+    both.force_login(lecturer)
+    url = f"/api/v1/comments/{comment.id}/replies/"
+
+    r = _post_json(both, url, {"author_id": DANA, "body": "As lecturer"})
+    assert r.status_code == 201
+    assert r.json()["author_role"] == "LECTURER"
+    r = _post_json(both, url, {"portal": "student", "author_name": "Noam Cohen", "body": "As student"})
+    assert r.status_code == 201
+    assert r.json()["author_role"] == "STUDENT"
+    assert comment.replies.get(body="As student").author_id == NOAM
+
+    state_url = f"/api/v1/sessions/{session.session_code}/live-state/?student_id={DANA}"
+    assert both.get(state_url).json()["student_access"]["status"] == "LECTURER"
+    as_student = both.get(state_url + "&portal=student").json()
+    assert as_student["student_access"]["student_id"] == NOAM
+    assert "qr_token" not in as_student
+
+
+@pytest.mark.django_db
+def test_identity_request_id_ignored_in_poll_vote_and_live_state():
+    course, session = _create_course_and_session(_create_lecturer("prof_ident_poll"), "IDPL")
+    poll = ClassroomInteractionService.launch_poll(session, preset_type="YESNO", question="Ok?")
+    opt_id = poll.options.first().id
+    dana = student_client(DANA)
+
+    r = _post_json(dana, f"/api/v1/polls/{poll.id}/vote/?student_id={NOAM}",
+                   {"student_id": NOAM, "option_id": opt_id})
+    assert r.status_code == 201
+    assert [v.student_id for v in PollVote.objects.filter(poll=poll)] == [DANA]
+
+    base = f"/api/v1/sessions/{session.session_code}/live-state/?portal=student"
+    state = dana.get(f"{base}&student_id={NOAM}").json()
+    assert state["student_access"]["student_id"] == DANA
+    anon = Client().get(f"{base}&student_id={DANA}").json()
+    assert anon["student_access"]["status"] == "UNIDENTIFIED"
+    assert anon["active_poll"] is None
+
+    forged = Client()
+    forged.cookies["smartclass_student_id"] = DANA
+    assert forged.get(base).json()["student_access"]["status"] == "UNIDENTIFIED"
+
+
+@pytest.mark.django_db
+def test_identity_request_id_ignored_in_homework_review_submit_and_delete():
+    course, _ = _create_course_and_session(_create_lecturer("prof_ident_hw"), "IDHW")
+    hw = HomeworkAssignment.objects.create(course=course, title="HW", prompt="Build")
+    noam_sub = HomeworkSubmission.objects.create(
+        assignment=hw, student_id=NOAM, student_name="Noam Cohen",
+        submission_type=HomeworkSubmission.SubmissionType.FILE_OR_TEXT,
+        code_content="noam work", score=77, qualitative_feedback="Noam only feedback",
+    )
+    dana = student_client(DANA)
+    review = f"/api/v1/homework/{hw.id}/my-review/?student_id={NOAM}"
+    delete = f"/api/v1/homework/{hw.id}/delete-submission/"
+
+    # Dana has nothing yet: she must get neither Noam's grade nor his submission.
+    r = dana.get(review)
+    assert r.status_code == 404
+    assert "Noam only feedback" not in r.content.decode("utf-8")
+    assert Client().get(review).status_code == 403
+    assert _post_json(dana, delete, {"student_id": NOAM}).status_code == 404
+    assert _post_json(Client(), delete, {"student_id": NOAM}).status_code == 403
+
+    r = _post_json(dana, f"/api/v1/homework/{hw.id}/submit/",
+                   {"student_id": NOAM, "student_name": "Dana Levi", "code_content": "dana work"})
+    assert r.status_code == 201
+    assert r.json()["student_id"] == DANA
+    r = dana.post(f"/api/v1/homework/{hw.id}/submit/", {
+        "student_id": NOAM, "student_name": "Dana Levi",
+        "file": SimpleUploadedFile("a.py", b"dana file"),
+    })
+    assert r.json()["student_id"] == DANA
+    noam_sub.refresh_from_db()
+    assert noam_sub.code_content == "noam work"
+
+    mine = dana.get(review).json()
+    assert mine["student_id"] == DANA
+    assert mine["score"] is None
+
+    assert _post_json(dana, delete, {"student_id": NOAM}).status_code == 200
+    assert [s.student_id for s in hw.submissions.all()] == [NOAM]
+
+
+@pytest.mark.django_db
+def test_identity_request_id_ignored_on_student_pages_and_attachment():
+    course, _ = _create_course_and_session(_create_lecturer("prof_ident_pages"), "IDPG")
+    hw = HomeworkAssignment.objects.create(
+        course=course, title="Hidden brief", prompt="Secret prompt",
+        attachment_name="b.txt", attachment_content_type="text/plain", attachment_data=b"x",
+    )
+    anon = Client()
+    page = anon.get(f"/student/courses/{course.id}/?student_id={DANA}").content.decode("utf-8")
+    assert "Verify Course Access" in page
+    page = anon.get(f"/homework/{hw.id}/student/?student_id={DANA}").content.decode("utf-8")
+    assert "Secret prompt" not in page
+    assert anon.get(f"/homework/{hw.id}/attachment/?portal=student&student_id={DANA}").status_code == 403

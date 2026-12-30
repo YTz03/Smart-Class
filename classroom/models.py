@@ -469,3 +469,157 @@ class HomeworkSubmission(models.Model):
 
     def __str__(self) -> str:
         return f"{self.assignment.title} - {self.student_name} ({self.student_id})"
+
+
+class LessonMaterial(models.Model):
+    session = models.ForeignKey(
+        LectureSession, on_delete=models.CASCADE, related_name="materials"
+    )
+    name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=128)
+    size = models.PositiveIntegerField(default=0)
+    data = models.BinaryField()
+    pages = models.JSONField(default=list)
+    page_count = models.PositiveIntegerField(default=0)
+    text_length = models.PositiveIntegerField(default=0)
+    uploaded_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["uploaded_at", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.session_id}: {self.name}"
+
+    @property
+    def is_pdf(self) -> bool:
+        return self.name.lower().endswith(".pdf")
+
+    @property
+    def is_pptx(self) -> bool:
+        return self.name.lower().endswith(".pptx")
+
+    def page_label(self, number: int) -> str:
+        if self.is_pptx:
+            return f"Slide {number}"
+        return f"Page {number}"
+
+    @property
+    def pages_without_text(self) -> list[int]:
+        numbers_with_text = {
+            int(page.get("number"))
+            for page in (self.pages or [])
+            if isinstance(page, dict) and page.get("number") is not None
+        }
+        return [
+            number
+            for number in range(1, int(self.page_count or 0) + 1)
+            if number not in numbers_with_text
+        ]
+
+    @property
+    def size_display(self) -> str:
+        size = int(self.size or 0)
+        if size < 1024:
+            return f"{size} B"
+        if size < 1024 * 1024:
+            return f"{round(size / 1024)} KB"
+        return f"{size / (1024 * 1024):.1f} MB"
+
+
+class TutorConversation(models.Model):
+    session = models.ForeignKey(
+        LectureSession, on_delete=models.CASCADE, related_name="tutor_conversations"
+    )
+    student_id = models.CharField(max_length=32)
+    browser_key_hash = models.CharField(max_length=64)
+    pending_request_id = models.UUIDField(null=True, blank=True)
+    pending_since = models.DateTimeField(null=True, blank=True)
+    draft_id = models.UUIDField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "student_id", "browser_key_hash"],
+                name="unique_tutor_conversation_per_browser",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Tutor chat {self.student_id} in session {self.session_id}"
+
+
+class TutorMessage(models.Model):
+    class Role(models.TextChoices):
+        STUDENT = "STUDENT", "Student"
+        TUTOR = "TUTOR", "Tutor"
+
+    class Kind(models.TextChoices):
+        LESSON = "LESSON", "Lesson"
+        NOT_COVERED = "NOT_COVERED", "Not covered"
+        CONVERSATION = "CONVERSATION", "Conversation"
+
+    conversation = models.ForeignKey(
+        TutorConversation, on_delete=models.CASCADE, related_name="messages"
+    )
+    role = models.CharField(max_length=8, choices=Role.choices)
+    request_id = models.UUIDField()
+    body = models.TextField(blank=True, default="")
+    kind = models.CharField(
+        max_length=16, choices=Kind.choices, blank=True, default=""
+    )
+    references = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["conversation", "request_id", "role"],
+                name="unique_tutor_message_per_request_role",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.role}: {self.body[:40]}"
+
+
+class TutorDailyUsage(models.Model):
+    student_id = models.CharField(max_length=32)
+    day = models.DateField()
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["student_id", "day"],
+                name="unique_tutor_daily_usage",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.student_id} {self.day}: {self.count}"
+
+
+class ConfusionSummary(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        READY = "READY", "Ready"
+        NOT_ENOUGH = "NOT_ENOUGH", "Not enough data"
+        FAILED = "FAILED", "Failed"
+
+    session = models.ForeignKey(
+        LectureSession, on_delete=models.CASCADE, related_name="confusion_summaries"
+    )
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.PENDING
+    )
+    topics = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"Confusion summary for session {self.session_id}: {self.status}"

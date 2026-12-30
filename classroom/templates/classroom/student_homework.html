@@ -212,10 +212,12 @@ if (!hasGateError && !gateSidInput.value.trim()) {
 {% else %}
 const sidInput = document.getElementById("hw-sid");
 const nameInput = document.getElementById("hw-name");
-sidInput.value = "{{ verified_student_id|default:''|escapejs }}" || localStorage.getItem("smartclass_student_id") || "";
-nameInput.value = "{{ verified_student_name|default:''|escapejs }}" || localStorage.getItem("smartclass_student_name") || "";
+// Requests act as the student in the server cookie, so show only that identity.
+sidInput.value = "{{ verified_student_id|default:''|escapejs }}";
+nameInput.value = "{{ verified_student_name|default:''|escapejs }}" || (sidInput.value === localStorage.getItem("smartclass_student_id") && localStorage.getItem("smartclass_student_name")) || "";
 
 function saveIdentity() {
+  if (!sidInput.value.trim()) return;
   localStorage.setItem("smartclass_student_id", sidInput.value.trim());
   localStorage.setItem("smartclass_student_name", nameInput.value.trim());
 }
@@ -237,7 +239,7 @@ async function fetchMyReview(isAutoLoad = false) {
     }
     return;
   }
-  const res = await fetch(`/api/v1/homework/{{ assignment.id }}/my-review/?student_id=${encodeURIComponent(sid)}`);
+  const res = await fetch("/api/v1/homework/{{ assignment.id }}/my-review/");
   const data = await res.json();
   if (!res.ok) {
     if (res.status === 404) {
@@ -291,7 +293,6 @@ if (submitForm) {
     let res;
     if (fileEl.files.length > 0) {
       const fd = new FormData();
-      fd.append("student_id", sidInput.value.trim());
       fd.append("student_name", nameInput.value.trim());
       fd.append("github_url", document.getElementById("hw-github").value.trim());
       fd.append("file", fileEl.files[0]);
@@ -301,7 +302,6 @@ if (submitForm) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          student_id: sidInput.value.trim(),
           student_name: nameInput.value.trim(),
           github_url: document.getElementById("hw-github").value.trim(),
           code_content: document.getElementById("hw-code").value.trim(),
@@ -327,13 +327,10 @@ if (submitForm) {
 if (deleteSubBtn) {
   deleteSubBtn.addEventListener("click", async () => {
     if (!confirm("Delete your homework submission?")) return;
-    const sid = sidInput.value.trim();
     const msg = document.getElementById("hw-submit-msg");
     const box = document.getElementById("hw-review-box");
     const res = await fetch("/api/v1/homework/{{ assignment.id }}/delete-submission/", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ student_id: sid }),
     });
     const data = await res.json();
     if (res.ok) {

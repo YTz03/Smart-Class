@@ -131,13 +131,8 @@ def _get_saved_student_identity(request) -> tuple[str, str]:
     return sid, sname
 
 
-def _get_student_id_from_request(request, data: dict | None = None) -> str:
-    if data and isinstance(data, dict) and "student_id" in data:
-        return str(data.get("student_id") or "").strip()
-    if "student_id" in request.GET:
-        return str(request.GET.get("student_id") or "").strip()
-    if "student_id" in request.POST:
-        return str(request.POST.get("student_id") or "").strip()
+def _get_student_id_from_request(request) -> str:
+    """The student is identified only by the signed cookie, never by request data."""
     try:
         return str(request.get_signed_cookie(STUDENT_COOKIE_NAME, default="")).strip()
     except BadSignature:
@@ -613,10 +608,8 @@ def homework_attachment_view(request, hw_id: int):
         HomeworkAssignment.objects.select_related("course"), pk=hw_id
     )
     portal_mode = request.GET.get("portal", "").strip().lower()
-    is_lecturer = (
-        portal_mode != "student"
-        and "student_id" not in request.GET
-        and _is_course_lecturer(request, hw.course)
+    is_lecturer = portal_mode != "student" and _is_course_lecturer(
+        request, hw.course
     )
     if not is_lecturer:
         sid = _get_student_id_from_request(request)
@@ -1126,6 +1119,8 @@ def student_homework_view(request, hw_id: int):
     if is_lecturer_preview:
         has_access = True
         access_status = "LECTURER"
+        # Show the identity that the page's requests will actually act as.
+        verified_sid, verified_name = saved_sid, saved_sname
     else:
         has_access, access_status, gate_message = _student_course_access_details(
             hw.course, sid
@@ -1278,10 +1273,8 @@ def api_live_state(request, code: str):
     try:
         session = _get_session_or_404(code)
         portal_mode = request.GET.get("portal", "").strip().lower()
-        is_lecturer = (
-            portal_mode != "student"
-            and "student_id" not in request.GET
-            and _is_course_lecturer(request, session.course)
+        is_lecturer = portal_mode != "student" and _is_course_lecturer(
+            request, session.course
         )
         student_id = StudentIdentityValidator.normalize_id_for_lookup(
             _get_student_id_from_request(request)
@@ -1714,7 +1707,7 @@ def api_post_comment(request, code: str):
     try:
         session = _get_session_or_404(code)
         data = _json_body(request)
-        student_id = _get_student_id_from_request(request, data)
+        student_id = _get_student_id_from_request(request)
         _require_session_student_access(request, session, student_id)
         comment = ClassroomInteractionService.post_comment(
             session=session,
@@ -1756,23 +1749,14 @@ def api_post_reply(request, comment_id: int):
             raise NotFoundProblemError(f"Comment {comment_id} not found.")
         data = _json_body(request)
         portal_mode = str(data.get("portal", "")).strip().lower()
-        explicit_student_reply = (
-            portal_mode == "student"
-            or "author_id" in data
-            or "student_id" in data
-        )
-        is_lecturer = (
-            not explicit_student_reply
-            and _is_course_lecturer(request, comment.session.course)
+        is_lecturer = portal_mode != "student" and _is_course_lecturer(
+            request, comment.session.course
         )
         role = "LECTURER" if is_lecturer else "STUDENT"
         if is_lecturer:
             author_id = str(request.user.id)
         else:
-            author_id = (
-                str(data.get("author_id", "")).strip()
-                or _get_student_id_from_request(request, data)
-            )
+            author_id = _get_student_id_from_request(request)
             _require_session_student_access(request, comment.session, author_id)
         author_name = (
             (request.user.get_full_name() or request.user.username)
@@ -1812,8 +1796,7 @@ def api_upvote_comment(request, comment_id: int):
         )
         if comment is None:
             raise NotFoundProblemError(f"Comment {comment_id} not found.")
-        data = _json_body(request)
-        sid = _get_student_id_from_request(request, data)
+        sid = _get_student_id_from_request(request)
         _require_session_student_access(request, comment.session, sid)
         upvotes = ClassroomInteractionService.upvote_comment(comment_id, sid)
         return JsonResponse(
@@ -1895,7 +1878,7 @@ def api_vote_poll(request, poll_id: int):
         if poll is None:
             raise NotFoundProblemError(f"Poll {poll_id} not found.")
         data = _json_body(request)
-        sid = _get_student_id_from_request(request, data)
+        sid = _get_student_id_from_request(request)
         _require_session_student_access(request, poll.session, sid)
         result = ClassroomInteractionService.cast_vote(
             poll=poll,
@@ -2046,8 +2029,8 @@ def api_submit_homework(request, hw_id: int):
         )
         if assignment is None:
             raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
+        sid = _get_student_id_from_request(request)
         if request.FILES.get("file"):
-            sid = _get_student_id_from_request(request)
             name = request.POST.get("student_name", "").strip()
             github_url = request.POST.get("github_url", "").strip()
             code_content = request.FILES["file"].read().decode(
@@ -2055,7 +2038,6 @@ def api_submit_homework(request, hw_id: int):
             )
         else:
             data = _json_body(request)
-            sid = _get_student_id_from_request(request, data)
             name = str(data.get("student_name", "")).strip()
             github_url = str(data.get("github_url", "")).strip()
             code_content = str(data.get("code_content", "")).strip()
@@ -2199,9 +2181,8 @@ def api_delete_homework_submission(request, hw_id: int):
         )
         if assignment is None:
             raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
-        data = _json_body(request) if request.body else {}
         sid = StudentIdentityValidator.normalize_id_for_lookup(
-            _get_student_id_from_request(request, data)
+            _get_student_id_from_request(request)
         )
         _require_course_student_access(request, assignment.course, sid)
         if assignment.is_past_due:
