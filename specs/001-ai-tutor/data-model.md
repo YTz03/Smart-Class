@@ -86,8 +86,8 @@ Deleting a lesson deletes everything linked to it.
 
 - One row for each closing of a lesson that has files or tutor messages, even when nobody used the
   tutor.
-- `NOT_ENOUGH`: no topic was raised by at least 3 different students. With no messages at all, it is
-  set at once without calling the AI.
+- `NOT_ENOUGH`: no topic was raised by at least 3 different students. When fewer than 3 students sent
+  messages, it is set at once without calling the AI.
 - A row still `PENDING` after 5 minutes is shown as `FAILED`.
 
 ## Lifecycle

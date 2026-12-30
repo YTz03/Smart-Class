@@ -37,7 +37,7 @@ stands for one student ID, even across browsers.
 
 | Field | Type | Check in code |
 |---|---|---|
-| `title` | short text, up to 80 characters | dropped if it contains a participant's name, an ID, or 6 or more words in a row from a message |
+| `title` | short text, up to 80 characters, in the main language of the materials | dropped if empty, or if it contains a student's name, an ID, a student label, or 6 or more words in a row from a message; a longer one is cut to 80 |
 | `student_labels` | list | unknown labels removed, different students counted, topic dropped below 3 |
 | `pages` | list of `file_number`, `page_number` | must exist |
 

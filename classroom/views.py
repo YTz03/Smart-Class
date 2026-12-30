@@ -671,6 +671,7 @@ def lecturer_session_view(request, code: str):
         {
             "session": session,
             "course": session.course,
+            "confusion_min_students": settings.CONFUSION_MIN_STUDENTS,
         },
     )
 

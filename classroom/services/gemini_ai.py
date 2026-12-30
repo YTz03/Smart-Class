@@ -165,6 +165,11 @@ class GeminiAIService:
             values.update(
                 (sub.student_id, sub.student_name, names_by_sid.get(sub.student_id, ""))
             )
+        return GeminiAIService.redact_values(text, values)
+
+    @staticmethod
+    def redact_values(text: str, values) -> str:
+        """Replace every given name or ID that appears in `text` as whole words."""
         # Longest first, so a full name is replaced before any shorter name inside it.
         for value in sorted((v.strip() for v in values if v and v.strip()), key=len, reverse=True):
             pattern = r"\s+".join(re.escape(word) for word in value.split())

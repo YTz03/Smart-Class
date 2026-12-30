@@ -3,14 +3,17 @@
 Unlike the older API views these keep Django's CSRF protection: do not add csrf_exempt.
 """
 
+import datetime
 import secrets
 import uuid
 
 from django.http import HttpResponse, JsonResponse
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from classroom.models import ConfusionSummary
 from classroom.services import (
     HomeworkDocService,
     LessonMaterialService,
@@ -98,6 +101,40 @@ def lesson_material_download_view(request, code: str, material_id: int):
     )
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+# A summary pending this long is shown as failed: its thread is gone.
+SUMMARY_PENDING_LIMIT = datetime.timedelta(minutes=5)
+
+
+def _serialize_summary(summary: ConfusionSummary) -> dict:
+    status = summary.status
+    if (
+        status == ConfusionSummary.Status.PENDING
+        and timezone.now() - summary.created_at >= SUMMARY_PENDING_LIMIT
+    ):
+        status = ConfusionSummary.Status.FAILED
+    return {
+        "status": status,
+        "created_at": summary.created_at.astimezone(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "topics": summary.topics,
+    }
+
+
+@never_cache
+@require_GET
+def confusion_summaries_view(request, code: str):
+    try:
+        session = _get_session_or_404(code)
+        _require_course_lecturer(request, session.course)
+        summaries = session.confusion_summaries.order_by("-created_at", "-id")
+        return JsonResponse(
+            {"summaries": [_serialize_summary(summary) for summary in summaries]}
+        )
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
 
 
 def _tutor_student_id(request, session) -> str:

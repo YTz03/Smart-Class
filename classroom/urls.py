@@ -257,6 +257,12 @@ urlpatterns = [
         tutor_views.lesson_material_download_view,
         name="api_lesson_material_download",
     ),
+    # Lecturer's summary of what confused students
+    path(
+        "api/v1/sessions/<str:code>/confusion-summaries/",
+        tutor_views.confusion_summaries_view,
+        name="api_confusion_summaries",
+    ),
     # AI tutor chat
     path(
         "api/v1/sessions/<str:code>/tutor/",

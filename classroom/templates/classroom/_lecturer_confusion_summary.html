@@ -1,0 +1,106 @@
+<!-- What confused students -->
+<div class="card p-4 mb-4" id="confusion-summary-card">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+    <div>
+      <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">AI Tutor</div>
+      <h2 class="h5 fw-bold mb-0">What confused students</h2>
+    </div>
+    <span class="sc-pill sc-pill-neutral"><i class="bi bi-magic me-1"></i>AI-generated</span>
+  </div>
+  <p class="small text-muted mb-2">Anonymous: no names or messages. Only topics raised by at least {{ confusion_min_students }} students are shown. The AI can be wrong.</p>
+  {% if session.is_active %}
+  <p class="small mb-2"><i class="bi bi-clock me-1"></i>A summary is created automatically when you close the session.</p>
+  {% endif %}
+  <div id="confusion-summary-msg" class="small text-danger fw-semibold mb-2" role="alert"></div>
+  <div id="confusion-summary-list" class="vstack gap-2" aria-live="polite"></div>
+</div>
+<script>
+(function () {
+  const url = "{% url 'api_confusion_summaries' session.session_code %}";
+  const isOpen = {{ session.is_active|yesno:"true,false" }};
+  const list = document.getElementById("confusion-summary-list");
+  const msg = document.getElementById("confusion-summary-msg");
+  const POLL_MS = 3000;
+  // A little over 5 minutes, after which the server reports a pending summary as failed.
+  const MAX_POLLS = 110;
+  let polls = 0;
+  let pending = false;
+  let shown = "";
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function renderTopic(topic) {
+    const item = el("li", "mb-2");
+    const title = el("div", "fw-semibold", topic.title);
+    title.dir = "auto";
+    item.append(title, el("div", "text-muted", `${topic.student_count} students`));
+    topic.pages.forEach(page => {
+      const line = el("div", "text-muted");
+      const file = el("bdi", "", page.file);
+      line.append(file, ` · ${page.label}`);
+      item.appendChild(line);
+    });
+    return item;
+  }
+
+  function renderSummary(summary) {
+    const box = el("div", "border rounded-3 p-2 small text-break");
+    box.appendChild(el("div", "text-muted mb-1", `Lesson closed ${new Date(summary.created_at).toLocaleString()}`));
+    if (summary.status === "PENDING") {
+      const line = el("div");
+      const spinner = el("span", "spinner-border spinner-border-sm me-2");
+      spinner.setAttribute("aria-hidden", "true");
+      line.append(spinner, "Preparing the summary...");
+      box.appendChild(line);
+    } else if (summary.status === "READY") {
+      const topics = el("ul", "mb-0 ps-3");
+      topics.append(...summary.topics.map(renderTopic));
+      box.appendChild(topics);
+    } else if (summary.status === "NOT_ENOUGH") {
+      box.appendChild(el("div", "", "Not enough activity for a summary."));
+    } else {
+      box.appendChild(el("div", "text-danger", "No summary could be created. The chats were deleted, so it can't be created again."));
+    }
+    return box;
+  }
+
+  function render(summaries) {
+    const state = JSON.stringify(summaries);
+    if (state === shown) return;
+    shown = state;
+    if (summaries.length) {
+      list.replaceChildren(...summaries.map(renderSummary));
+    } else if (isOpen) {
+      list.replaceChildren();
+    } else {
+      list.replaceChildren(el("p", "small text-muted mb-0", "No summary for this session."));
+    }
+  }
+
+  async function load() {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const summaries = (await res.json()).summaries;
+      pending = summaries.some(s => s.status === "PENDING");
+      render(summaries);
+      msg.textContent = "";
+    } catch (e) {
+      msg.textContent = "Could not load the summary. Reload the page to try again.";
+    }
+    polls += 1;
+    if (pending && polls < MAX_POLLS) {
+      window.setTimeout(load, POLL_MS);
+    } else if (pending) {
+      msg.textContent = "The summary is taking too long. Reload the page to check again.";
+    }
+  }
+
+  load();
+})();
+</script>

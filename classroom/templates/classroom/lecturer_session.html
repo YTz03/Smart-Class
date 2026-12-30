@@ -29,7 +29,7 @@
     <a href="{% url 'projector' session.session_code %}" target="_blank" class="btn btn-dark">
       <i class="bi bi-display me-1"></i>Open Projector View
     </a>
-    <form method="post" action="{% url 'toggle_session_status' session.session_code %}">
+    <form method="post" action="{% url 'toggle_session_status' session.session_code %}"{% if session.is_active %} onsubmit="return confirm('Close the session? This deletes the students\' tutor chats.');"{% endif %}>
       {% csrf_token %}
       <button type="submit" class="btn {% if session.is_active %}btn-outline-danger{% else %}btn-success{% endif %}">
         {% if session.is_active %}
@@ -130,6 +130,8 @@
     </div>
 
     {% include "classroom/_lecturer_lesson_materials.html" %}
+
+    {% include "classroom/_lecturer_confusion_summary.html" %}
 
     <!-- Lecture Summary -->
     <div class="card p-4">

@@ -6,6 +6,7 @@ import pytest
 
 from classroom import testing
 from classroom.services.gemini_client import GeminiClient
+from classroom.services.lesson_closing import LessonClosingService
 
 
 @pytest.fixture
@@ -37,3 +38,11 @@ def fake_gemini(monkeypatch):
     client = MagicMock(name="gemini_client")
     monkeypatch.setattr(GeminiClient, "get_client", staticmethod(lambda: client))
     return client
+
+
+@pytest.fixture(autouse=True)
+def summary_jobs(monkeypatch):
+    """Keep closing a lesson from starting a thread; the jobs it would run are listed."""
+    jobs = []
+    monkeypatch.setattr(LessonClosingService, "_start_thread", jobs.append)
+    return jobs

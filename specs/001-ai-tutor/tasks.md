@@ -139,14 +139,14 @@ and the slides, with no chats left
 
 ### Implementation for User Story 4
 
-- [ ] T040 [US4] Extend closing in `classroom/services/lesson_closing.py`: copy student messages with neutral labels before deletion, add a summary row at every closing described in `data-model.md`, and start a background thread after the transaction is saved. Follow `data-model.md` for `ConfusionSummary.status`
-- [ ] T041 [US4] Create the summary in `classroom/services/lesson_closing.py`: Gemini call with one retry and the summary time limit, no call when there are no messages, and the checks from `contracts/ai-output.md` for student counts, pages, names, IDs and quotes. Follow `data-model.md` for `ConfusionSummary.topics`, `ConfusionSummary.status` and `ConfusionSummary.finished_at` (after T040)
-- [ ] T042 [US4] Add `GET confusion-summaries/` from `contracts/http-api.md` to `classroom/tutor_views.py` and `classroom/urls.py`, showing a summary still pending after 5 minutes as failed (after T041)
-- [ ] T043 [US4] Create `classroom/templates/classroom/_lecturer_confusion_summary.html` with preparing, ready, not enough activity and failed states, and include it in `classroom/templates/classroom/lecturer_session.html` (after T042)
+- [X] T040 [US4] Extend closing in `classroom/services/lesson_closing.py`: copy student messages with neutral labels before deletion, add a summary row at every closing described in `data-model.md`, and start a background thread after the transaction is saved. Follow `data-model.md` for `ConfusionSummary.status`
+- [X] T041 [US4] Create the summary in `classroom/services/lesson_closing.py`: Gemini call with one retry and the summary time limit, no call when there are no messages, and the checks from `contracts/ai-output.md` for student counts, pages, names, IDs and quotes. Follow `data-model.md` for `ConfusionSummary.topics`, `ConfusionSummary.status` and `ConfusionSummary.finished_at` (after T040)
+- [X] T042 [US4] Add `GET confusion-summaries/` from `contracts/http-api.md` to `classroom/tutor_views.py` and `classroom/urls.py`, showing a summary still pending after 5 minutes as failed (after T041)
+- [X] T043 [US4] Create `classroom/templates/classroom/_lecturer_confusion_summary.html` with preparing, ready, not enough activity and failed states, and include it in `classroom/templates/classroom/lecturer_session.html` (after T042)
 
 ### Tests for User Story 4
 
-- [ ] T044 [US4] Test FR-019, FR-020, FR-027 and SC-008 in `classroom/test_lesson_closing.py`: counts per student, fewer than 3 hidden, one student in two browsers, names, IDs and quotes dropped, deleted messages left out, a closing with no messages, owner only, closing that does not wait, retry, failure, and a second summary after reopening
+- [X] T044 [US4] Test FR-019, FR-020, FR-027 and SC-008 in `classroom/test_lesson_closing.py`: counts per student, fewer than 3 hidden, one student in two browsers, names, IDs and quotes dropped, deleted messages left out, a closing with no messages, owner only, closing that does not wait, retry, failure, and a second summary after reopening
 
 **Checkpoint**: All four stories work
 
