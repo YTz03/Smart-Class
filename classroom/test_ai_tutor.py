@@ -941,6 +941,16 @@ def test_student_page_labels_ai_answers_and_links_to_qa(session, dana):
     assert "csrfToken" in page
 
 
+@pytest.mark.django_db
+def test_missing_key_gives_students_a_plain_message(session, dana, settings):
+    settings.GEMINI_API_KEY = ""
+    response = ask(dana, session)
+    assert response.status_code == 503
+    assert "not counted" in response.json()["detail"]
+    assert "GEMINI" not in response.json()["detail"]
+    assert dana.get(chat_url(session)).json()["remaining_today"] == settings.TUTOR_DAILY_LIMIT
+
+
 # --- optional live test (T035) ------------------------------------------------
 
 

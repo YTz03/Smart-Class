@@ -214,6 +214,10 @@ class TutorService:
     PENDING_EXPIRY_SECONDS = 60
     MAX_REFERENCES = 5
     MAX_DRAFT_CHARS = 1000
+    UNAVAILABLE_MESSAGE = (
+        "The tutor could not answer right now. This message was not counted. "
+        "Please try again in a moment, or ask in Q&A."
+    )
 
     # --- public -----------------------------------------------------------
 
@@ -393,7 +397,12 @@ class TutorService:
                 return prepared
             saved = False
             try:
-                result = save(prepared, generate(prepared))
+                try:
+                    generated = generate(prepared)
+                except GeminiUnavailableError as exc:
+                    # The original text is meant for whoever runs the server.
+                    raise GeminiUnavailableError(cls.UNAVAILABLE_MESSAGE) from exc
+                result = save(prepared, generated)
                 saved = True
                 return result
             finally:

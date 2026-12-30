@@ -48,21 +48,22 @@ this date.
 
 ## 4. Keeping check-in fast while the tutor answers
 
-- **Decision**: Run Gunicorn with 3 processes of 16 threads. Allow at most 12 tutor answers at once in
+- **Decision**: Run Gunicorn with 2 processes of 40 threads. Allow at most 32 tutor answers at once in
   each process. When all are busy, reply quickly with "busy, try again" and do not count the message.
 - **Rationale**: Today only 3 requests run at once, so 3 waiting AI answers would block the whole class.
-  Threads spend this time waiting, so they are cheap. Up to 36 answers can run together, and each
-  process keeps 4 threads for check-in and polls. PostgreSQL's default of 100 connections covers the
-  48 threads. A smaller production database may need fewer.
+  Threads spend this time waiting, so they are cheap. Each process can answer a
+  class of 30 alone and keeps 8 threads for check-in and polls. PostgreSQL's default of 100 connections
+  covers the 80 threads. A smaller production database may need fewer.
 - **Alternatives considered**: Async Django would mean rewriting much of the app. More processes would
   each load the image-recognition model into memory.
-- **To verify**: SC-010 with a load test, using a fake AI that waits 10 seconds.
+- **Measured**: SC-010 is met. The first setup, 3 processes of 16 threads with 12 answers each, told 5
+  to 15 of 30 students "busy", because processes do not share requests evenly ([evaluation](evaluation.md)).
 
 ## 5. Time limits and backup models
 
 - **Decision**: Move the existing backup-model logic into a shared `GeminiClient` that accepts a total
   time limit. Every AI call gets a limit: tutor answers 25
-  seconds in total and 12 per attempt, the closing summary 60 seconds per try, and lecture summaries
+  seconds in total and 12 per attempt, the closing summary 60 seconds for both tries, and lecture summaries
   and grading 240 seconds in total.
 - **Rationale**: The library supports a time limit per request (checked). Today there is no limit, and
   the retries can add up. One shared class avoids copying the logic.

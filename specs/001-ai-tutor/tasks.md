@@ -29,7 +29,7 @@ replies in [contracts/ai-output.md](contracts/ai-output.md).
 - [X] T001 [P] Create `.dockerignore` that keeps `.env`, `.git`, `.claude`, `.specify`, `specs`, `docs`, `.DS_Store` and caches out of the image
 - [X] T002 [P] Move direct dependencies to a new `requirements.in`, add `pypdfium2`, and generate `requirements.txt` with exact versions inside Docker
 - [X] T003 Update `smartclass/settings.py`: debug off by default, refuse to start without `SECRET_KEY` when debug is off, secure cookies when debug is off, and the tutor settings from the Settings table in `data-model.md`
-- [X] T004 Update `Dockerfile` and `docker-compose.yml`: Gunicorn with 3 processes of 16 threads, debug on only through Compose for local work, no built-in secret in Compose, and a build-only `SECRET_KEY` value for `collectstatic` that is not kept in the image; update `.env.example` (after T003)
+- [X] T004 Update `Dockerfile` and `docker-compose.yml`: Gunicorn with several threads per process (2 processes of 40 since T045), debug on only through Compose for local work, no built-in secret in Compose, and a build-only `SECRET_KEY` value for `collectstatic` that is not kept in the image; update `.env.example` (after T003)
 - [X] T005 Rebuild with `docker-compose.yml`, confirm the existing suite in `classroom/tests.py` still passes, and confirm that `/app/.env` is not in the image (after T001 to T004)
 
 **Checkpoint**: The app starts from a clean build and behaves as before
@@ -156,15 +156,15 @@ and the slides, with no chats left
 
 **Purpose**: Prove that it works and finish the course project material
 
-- [ ] T045 [P] Create a load test in `scripts/tutor_load_test.py` with a fake AI that waits 10 seconds, run it in Docker with 30 students, and record check-in and poll times for SC-010 in `specs/001-ai-tutor/evaluation.md`
+- [X] T045 [P] Create a load test in `scripts/tutor_load_test.py` with a fake AI that waits 10 seconds, run it in Docker with 30 students, and record check-in and poll times for SC-010 in `specs/001-ai-tutor/evaluation.md`
 - [ ] T046 [P] Write at least 20 questions about real course slides, 5 or more of them not covered, and record correctness, references, honesty and answer times for SC-002 to SC-005 in `specs/001-ai-tutor/evaluation.md` (needs real slides and a person who knows the subject)
-- [ ] T047 Go through all the manual checks in `specs/001-ai-tutor/quickstart.md` at phone and desktop size, in Hebrew and English, and fix what fails
+- [X] T047 Go through all the manual checks in `specs/001-ai-tutor/quickstart.md` at phone and desktop size, in Hebrew and English, and fix what fails
 - [ ] T048 Run the student trial with at least 5 students and add the ratings for SC-001 and SC-006 to `specs/001-ai-tutor/evaluation.md` (needs people)
-- [ ] T049 [P] Update `docs/srs.md` with use case `UC-08`, tutor requirements and scenarios, and `docs/sow.md` with the new scope and risks
-- [ ] T050 [P] Update `docs/sdd.md` with the new components and design decisions, `docs/edd.md` with the class diagram, sequences and API, and `docs/tools.md` with `pypdfium2` and the Gemini and Cloud Run notes
-- [ ] T051 [P] Update `docs/stp-std.md` with the new test cases and the traceability table
-- [ ] T052 Update `README.md` with the tutor, setup changes, test count, results and known limitations, including homework grades published without approval, old grades after a resubmission, and student login (after T045 to T051)
-- [ ] T053 Run the full suite, the missing-migration check and a clean build in Docker, and record the results in `specs/001-ai-tutor/evaluation.md`
+- [X] T049 [P] Update `docs/srs.md` with use case `UC-08`, tutor requirements and scenarios, and `docs/sow.md` with the new scope and risks
+- [X] T050 [P] Update `docs/sdd.md` with the new components and design decisions, `docs/edd.md` with the class diagram, sequences and API, and `docs/tools.md` with `pypdfium2` and the Gemini and Cloud Run notes
+- [X] T051 [P] Update `docs/stp-std.md` with the new test cases and the traceability table
+- [X] T052 Update `README.md` with the tutor, setup changes, test count, results and known limitations, including homework grades published without approval, old grades after a resubmission, and student login (after T045 to T051)
+- [X] T053 Run the full suite, the missing-migration check and a clean build in Docker, and record the results in `specs/001-ai-tutor/evaluation.md`
 
 ---
 

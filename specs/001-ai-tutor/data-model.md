@@ -111,10 +111,10 @@ Lesson closed ──open──► Lesson open ──close──► Lesson closed
 | `TUTOR_HISTORY_MESSAGES` | 10 |
 | `TUTOR_ANSWER_DEADLINE_SECONDS` | 25 in total |
 | `TUTOR_ATTEMPT_TIMEOUT_SECONDS` | 12 |
-| `CONFUSION_SUMMARY_DEADLINE_SECONDS` | 60 per try, 2 tries |
+| `CONFUSION_SUMMARY_DEADLINE_SECONDS` | 60 for both tries together |
 | `GEMINI_LONG_DEADLINE_SECONDS` | 240 in total, for lecture summaries and grading |
 | `GEMINI_LONG_ATTEMPT_TIMEOUT_SECONDS` | 120 |
-| `TUTOR_MAX_PARALLEL_ANSWERS` | 12 per process |
+| `TUTOR_MAX_PARALLEL_ANSWERS` | 32 per process |
 | `LESSON_MAX_FILES` | 5 |
 | `LESSON_MAX_TEXT_CHARS` | 120,000 |
 | `CONFUSION_MIN_STUDENTS` | 3 |

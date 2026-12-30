@@ -11,9 +11,9 @@
 
 | Actor | Auth Mechanism | Responsibilities & Access Boundaries |
 | :--- | :--- | :--- |
-| **Lecturer** *(Authenticated Teacher)* | Django Auth (`username` + `password` via `/accounts/login/`; accounts are provisioned by an administrator via `/management-dashboard/` — public self-registration returns `403`) | Creates courses; uploads `.csv`/`.xlsx` student rosters; opens/closes lecture sessions; sets late cutoffs; displays projector QR/PIN; uploads classroom photo for CV headcount; approves/rejects `Not on Roster` students; toggles manual attendance; exports sheets; moderates/replies/resolves Q&A; launches preset/custom polls; generates, edits, and publishes AI student summaries while reviewing private AI teaching-quality feedback; creates homework assignments and triggers batch `0–100` peer-comparative reviews. |
-| **Student** *(Zero-Password Participant)* | Enters **`Student ID`** + **`Full Name`** (stored in browser `localStorage` + signed HTTP-only device cookie) | Scans QR or enters 4-digit PIN to check in; submits `Question` / `Suggestion` items (optionally anonymous to peers), replies 1-level, and upvotes; votes once in active survey polls (results shown post-vote); reads published lecture summaries; submits homework via GitHub URL or file/code upload and views own `0–100` score, feedback, and anonymized class standing. |
-| **Google Gemini API** *(External AI Actor)* | HTTPS (`google-genai`, default `gemini-3.5-flash-lite` with fallback `gemini-3.5-flash` → `gemini-3.1-flash-lite`) | Processes lecture media/transcripts into 4-section student draft summaries plus a private lecturer teaching-quality review (Part 5), and performs cohort batch homework evaluation returning `0–100` scores and qualitative peer insights (Part 6). |
+| **Lecturer** *(Authenticated Teacher)* | Django Auth (`username` + `password` via `/accounts/login/`; accounts are provisioned by an administrator via `/management-dashboard/` — public self-registration returns `403`) | Creates courses; uploads `.csv`/`.xlsx` student rosters; opens/closes lecture sessions; sets late cutoffs; displays projector QR/PIN; uploads classroom photo for CV headcount; approves/rejects `Not on Roster` students; toggles manual attendance; exports sheets; moderates/replies/resolves Q&A; launches preset/custom polls; generates, edits, and publishes AI student summaries while reviewing private AI teaching-quality feedback; creates homework assignments and triggers batch `0–100` peer-comparative reviews; adds and removes lesson files for the AI tutor and reads the anonymous summary of what confused students. |
+| **Student** *(Zero-Password Participant)* | Enters **`Student ID`** + **`Full Name`**; the server then identifies the student only by a signed HTTP-only cookie (browser `localStorage` only pre-fills the forms; there is no password) | Scans QR or enters 4-digit PIN to check in; submits `Question` / `Suggestion` items (optionally anonymous to peers), replies 1-level, and upvotes; votes once in active survey polls (results shown post-vote); reads published lecture summaries; submits homework via GitHub URL or file/code upload and views own `0–100` score, feedback, and anonymized class standing; downloads lesson files and, while the lesson is open, asks the AI tutor and may send an approved question to Q&A. |
+| **Google Gemini API** *(External AI Actor)* | HTTPS (`google-genai`, default `gemini-3.5-flash-lite` with fallback `gemini-3.5-flash` → `gemini-3.1-flash-lite`) | Processes lecture media/transcripts into 4-section student draft summaries plus a private lecturer teaching-quality review (Part 5), and performs cohort batch homework evaluation returning `0–100` scores and qualitative peer insights (Part 6); answers tutor questions from the lesson files, drafts questions for the lecturer and summarizes what confused students (Part 7). |
 | **GitHub API / Public Git** *(External Repo Actor)* | HTTPS read-only fetch | Supplies source trees from student-submitted public GitHub URLs for batch homework analysis. |
 
 ---
@@ -36,6 +36,7 @@ flowchart LR
         UC5["UC-05: On-the-Spot Sequential Polls"]
         UC6["UC-06: Lecture Summary & Teaching Review"]
         UC7["UC-07: Batch Homework Review (0-100) & Peer Comparison"]
+        UC8["UC-08: AI Tutor for an Open Lesson"]
     end
 
     Lecturer --> UC1
@@ -46,16 +47,19 @@ flowchart LR
     Lecturer --> UC5
     Lecturer --> UC6
     Lecturer --> UC7
+    Lecturer --> UC8
 
     Student --> UC2
     Student --> UC4
     Student --> UC5
     Student --> UC6
     Student --> UC7
+    Student --> UC8
 
     UC6 --> Gemini
     UC7 --> Gemini
     UC7 --> GitHub
+    UC8 --> Gemini
 ```
 
 ---
@@ -105,7 +109,7 @@ flowchart LR
 - **Actors:** Student, Lecturer.
 - **Preconditions:** `LectureSession` exists (`ACTIVE` -> `LIVE` badge, or `CLOSED` -> `OFFLINE` badge).
 - **Main Flow:**
-  1. Student enters message body, selects category **`Question`** or **`Suggestion`**, optionally checks **"Post Anonymously to Peers"**, and submits (`Student ID` + `Full Name` attached server-side).
+  1. Student enters message body, selects category **`Question`** or **`Suggestion`**, optionally checks **"Post Anonymously to Peers"**, and submits (the server takes the `Student ID` from the signed cookie and ignores any ID in the request; `Full Name` comes with the submission).
   2. Classmates view peer items (showing author name or `"Anonymous Peer"` if masked) while the Lecturer dashboard always displays real `Student ID` and `Full Name`.
   3. Classmates or Lecturer post **1-level replies** (`CommentReply`); students click **Upvote** (`F('upvotes') + 1`).
   4. Lecturer clicks **"Mark as Answer / Resolved"**, pins high-value questions to the top, or hides off-topic comments.
@@ -145,10 +149,10 @@ flowchart LR
 - **Preconditions:** Lecturer has created a `HomeworkAssignment` for the course; students have submitted work.
 - **Main Flow:**
   1. Lecturer creates a `HomeworkAssignment` (title, prompt and/or PDF/PPTX attachment, optional **future-only** due date + time); students submit while it is not past due (`is_past_due` blocks later submissions). Lecturers can edit/delete assignments; students can delete and resubmit their own submission.
-  2. Student submits either a **public GitHub repository URL** OR code/text/file upload (`Student ID` + `Full Name` captured).
+  2. Student submits either a **public GitHub repository URL** OR code/text/file upload (`Student ID` from the signed cookie, `Full Name` from the form).
   3. After the deadline/collection, Lecturer clicks **"Run Batch Peer Review"**.
   4. For GitHub submissions, `GitHubRepoService` fetches allowed source files (ignoring binaries/vendor folders and respecting byte caps).
-  5. `GeminiAIService` evaluates the entire batch comparatively across all submissions. If the assignment has no explicit rubric, it first derives a structured 100-point rubric from the assignment document and applies the same rubric to every student. It assigns each student:
+  5. `GeminiAIService` evaluates the entire batch comparatively across all submissions, which are sent under neutral labels (`S1`, `S2`, ...) with recorded names and IDs removed. If the assignment has no explicit rubric, it first derives a structured 100-point rubric from the assignment document and applies the same rubric to every student. It assigns each student:
       - `score` (**`0–100` integer**),
       - focused qualitative feedback paragraph (per-question strengths, gaps, specific improvements; mistakes made by 2+ submissions are labelled as shared, e.g. *"Most students in the class made the same mistake on Question 2"*),
       - `anonymized_peer_insight` (e.g., *"Your architecture separated UI and services cleanly (top quartile); ~30% of the class skipped error handling."*).
@@ -156,6 +160,29 @@ flowchart LR
   7. Each Student views *only* their own `0–100` score, qualitative feedback, and anonymized peer insight.
 - **Postconditions:** `HomeworkAssignment.cohort_summary` and `HomeworkSubmission` grades persisted; zero cross-student code/identity leakage.
 - **Exceptions:** Unreachable/private GitHub URL records a per-submission fetch warning without crashing remaining cohort evaluations; Gemini outage returns `503` without partial fabricated scores.
+
+### UC-08: AI Tutor for an Open Lesson (Lesson Files, Questions, Ask the Lecturer, Closing Summary)
+- **Actors:** Lecturer, Student, Google Gemini API.
+- **Preconditions:** Lecturer owns the `LectureSession`; the student has access to the lesson (course roster or approved attendance) and a signed identity cookie; `GEMINI_API_KEY` is configured.
+- **Main Flow:**
+  1. Lecturer adds PDF or `.pptx` files to the lesson. A warning next to the upload says that students can download each file exactly as uploaded, including speaker notes. `LessonMaterialService` checks type, size (20 MB), readable text and the lesson limits (5 files, 120,000 characters in total) and stores the file and the text of each page or slide.
+  2. Lecturer opens the lesson. The student opens the **AI Tutor** tab, which states that answers are AI-generated and may be wrong, that the chat is deleted when the lesson closes and that the lecturer gets an anonymous summary. It shows how many messages remain today.
+  3. Student types a free question. `TutorService` checks that the lesson is open and has files, reserves one of the student's 30 daily messages, and sends Gemini the tutor rules, the text of all current lesson files, up to 10 earlier messages and the question.
+  4. The answer is shown in the language of the question (Hebrew or English) with the file and slide/page it used. References that do not exist are removed before the student sees them. The student may ask follow-up questions.
+  5. If still confused, the student chooses **"Ask the lecturer"**. The tutor drafts a question from the chat; this counts as one message.
+  6. Student edits the draft, optionally chooses to be anonymous to classmates (the lecturer still sees who asked), and posts it. The approved text is added once to the lesson's Q&A as a `Question`.
+  7. Lecturer closes the lesson. In the same transaction all chats and drafts of the lesson are deleted, and a background job creates the anonymous summary from a temporary in-memory copy of the student messages.
+  8. Lecturer reads **"What confused students"**: topics raised by at least 3 different students, the number of students for each and the related slides or pages.
+- **Alternative Flows:**
+  - *3a. Question not covered by the files:* the tutor says so, shows no reference and offers to send it to the lecturer.
+  - *3b. Greeting or thanks:* a normal reply without references or offers.
+  - *3c. Lesson without files:* the tutor says it is not available yet; Q&A stays available.
+  - *5a. Cancel:* the student cancels the draft and nothing is posted.
+  - *7a. Fewer than 3 students sent messages, or no topic reaches 3 students:* the summary says there was not enough activity.
+  - *7b. Lesson reopened:* every student starts an empty chat; earlier summaries are kept and the next closing adds a new one.
+  - *Any time while the lesson is open:* the student may delete the chat. Deleted messages are not used in the summary and the daily limit is not reset.
+- **Postconditions:** No chat of a closed lesson remains; posted questions stay in Q&A; lesson files stay downloadable; the summary holds no names, IDs or quoted messages.
+- **Exceptions:** No access or no identity cookie -> `403 Forbidden`; lesson not open -> `409` (`TUTOR_LESSON_CLOSED`), including a lesson that closes while an answer is being prepared; empty or over 2,000-character message -> `422`; daily limit -> `429` (`TUTOR_DAILY_LIMIT`); previous message still being answered -> `409` (`TUTOR_ANSWER_IN_PROGRESS`); too many answers at once -> `503` (`TUTOR_BUSY`); AI failure, timeout or unusable reply -> `503` (`GEMINI_UNAVAILABLE`), the typed text stays and the message is not counted; rejected upload -> `422` with the reason. If the summary fails after one retry, the lesson is still closed and the lecturer is told that no summary could be created.
 
 ---
 
@@ -190,7 +217,7 @@ flowchart TD
 ### 5.1 Foundation & Course Rosters (`REQ-CORE`)
 - **`REQ-CORE-01` (Multi-Teacher Auth):** Lecturers sign in via Django Auth (`django.contrib.auth`); accounts are provisioned by an administrator (Django admin at `/management-dashboard/`) and public self-registration is disabled. Courses, rosters, sessions, polls, summaries, and homework assignments enforce ownership checks (`course.lecturer == request.user`).
 - **`REQ-CORE-02` (Course Roster Ingestion):** Teachers must be able to upload `.csv` or `.xlsx` rosters containing at least `Student ID` and `Full Name` (case-insensitive header mapping, UTF-8-BOM safe) and manually add/edit/delete individual `CourseRosterEntry` rows or clear the roster; editing or deleting a roster Student ID cascades to that student's attendance, homework submissions, comments, replies, upvotes, and poll votes.
-- **`REQ-CORE-03` (Zero-Password Student Identity):** Students never create accounts or passwords; every student action requires `Student ID` and `Full Name` (regardless of roster presence), cached via client `localStorage` + signed cookie for convenience.
+- **`REQ-CORE-03` (Zero-Password Student Identity):** Students never create accounts or passwords. A student enters `Student ID` (validated Israeli ID) and `Full Name` at identification or check-in, and the server stores them in signed HTTP-only cookies. All other student endpoints identify the student only by the signed cookie and ignore a `student_id` or `author_id` sent in the request; `localStorage` only pre-fills forms. The ID is not proven to belong to the person who types it.
 
 ### 5.2 Part 1 — Attendance & Photo Headcount (`REQ-ATT`)
 - **`REQ-ATT-01` (Rolling 15s QR & Corner PIN):** Active sessions render an inline `<svg>` QR encoding `/attend/<code>/?t=<token>` plus a corner 4-digit PIN rotating every `15s` with a `1`-bucket (`30s` total) grace window. A QR scan by a student without a saved `Student ID` + `Full Name` additionally accepts the previous-previous bucket for the QR token (`45s` total); PIN stays at `30s`. After check-in the portal shows a *"Checked in successfully!"* confirmation for 10s before the *"already checked in"* state.
@@ -224,7 +251,7 @@ flowchart TD
 - **`REQ-AI-SUM-04` (Private Lecturer Teaching-Quality Review):** Alongside the 4-part student material summary, Gemini generates a structured private teaching-quality review (`overall_assessment`, `what_went_well`, `areas_for_improvement`, `actionable_recommendations`) grounded in the lecture's delivery, clarity, pacing, explanations, and Q&A handling. It is persisted separately in `LectureSession.teaching_review`, displayed exclusively in the Lecturer Control Center (persisting across draft edits and publish, and cleared only when the summary is deleted or regenerated), and **strictly omitted** from `video_summary_published` and all student-facing views/endpoints.
 
 ### 5.7 Part 6 — Batch Homework Review (`REQ-AI-HW`)
-- **`REQ-AI-HW-01` (Dual Submission):** Students submit either a public GitHub repository URL (`https://github.com/<owner>/<repo>`) or direct text/file upload with `Student ID` + `Full Name`.
+- **`REQ-AI-HW-01` (Dual Submission):** Students submit either a public GitHub repository URL (`https://github.com/<owner>/<repo>`) or direct text/file upload with `Full Name`; the `Student ID` comes from the signed cookie.
 - **`REQ-AI-HW-02` (Batch Cohort `0–100` Evaluation):** Lecturer triggers comparative cohort batch analysis via Gemini (same model chain as `REQ-AI-SUM-02`) + GitHub source fetcher; produces a **`0–100` integer score**, focused qualitative feedback paragraph, and anonymized comparative notes per student.
 - **`REQ-AI-HW-03` (Cohort Privacy Isolation):** Students view only their own `0–100` score, feedback paragraph, and anonymized peer percentages; lecturer views the full unmasked cohort matrix.
 - **`REQ-AI-HW-04` (Deadlines & Assignment Management):** Assignments may carry an optional future-only due date + time (`is_past_due` rejects later submissions and edits to submissions); lecturers can edit/delete assignments and replace the PDF/PPTX attachment; students can delete and resubmit their own submission.
@@ -232,6 +259,20 @@ flowchart TD
 
 ### 5.8 Student Hub (`REQ-HUB`)
 - **`REQ-HUB-01` (Two-Level Student Navigation):** `/student/` lets a student identify once (Student ID) and lists the courses they belong to (roster or approved attendance) plus a join-by-session-code box; `/student/courses/<id>/` lists that course's lessons (live/past, published summaries) and homework. Access is gated by roster/approved attendance and never exposes other courses or classmates.
+
+### 5.9 Part 7 — AI Tutor (`REQ-TUT`)
+The `FR-*` numbers refer to the feature specification (`specs/001-ai-tutor/spec.md`).
+
+- **`REQ-TUT-01` (Lesson Files) [FR-001, FR-002, FR-003]:** The course's lecturer can add, list and remove PDF or `.pptx` files of a lesson, also while it is closed. An upload is refused with an explanation if the type is not supported, the file is empty, damaged, larger than 20 MB or has no readable text, or if the lesson would exceed 5 files or 120,000 characters of text. No file is used only in part.
+- **`REQ-TUT-02` (Download & Warning) [FR-004, FR-005]:** A warning next to the upload always states that students can download the file exactly as uploaded, including speaker notes. Students with access to the lesson can download the original file, during the lesson and after it.
+- **`REQ-TUT-03` (Free Questions While Open) [FR-006, FR-010, FR-011]:** While the lesson is open, a student with access can ask free questions and follow-ups (up to 10 earlier messages are sent as context) without uploading anything. Messages (1 to 2,000 characters) and draft requests are refused with a reason when the lesson is not open.
+- **`REQ-TUT-04` (Grounded Answers) [FR-007, FR-008, FR-009]:** Answers are based only on all current files of the lesson. An answer that explains lesson content shows at least one existing file and slide/page reference (at most 5). A reply without a valid reference is requested once more and then reported as an error. A question the files do not cover is answered by saying so and offering to ask the lecturer.
+- **`REQ-TUT-05` (Language & AI Labelling) [FR-012, FR-013]:** Answers are in the language of the student's message, Hebrew or English, with the correct text direction, and tutor messages are labelled as AI-generated and possibly wrong.
+- **`REQ-TUT-06` (Daily Limit & Failures) [FR-014, FR-015]:** Each student has 30 messages a day across all courses (reset at midnight Israel time) and sees how many remain. A failed answer is not counted, deleting a chat does not reset the count, a resent finished request returns the saved answer without counting again, and a failure shows a clear error, keeps the typed text and never shows an invented answer.
+- **`REQ-TUT-07` (Ask the Lecturer) [FR-016, FR-017, FR-018]:** On request the tutor drafts a question (up to 1,000 characters) from the chat. Nothing is posted before the student approves it; the student can edit or cancel it. The approved text is posted once to the lesson's Q&A, with the existing anonymous-to-classmates option.
+- **`REQ-TUT-08` (Chat Privacy) [FR-022, FR-023, FR-024]:** A chat opens only in the browser where it started and for the same student identity; a Student ID alone does not open it. Lecturers cannot read chats in the app. Students are told before their first message that the chat is deleted at closing and summarized anonymously, and can delete it while the lesson is open.
+- **`REQ-TUT-09` (Data Sent to the AI & Injection) [FR-021, FR-025]:** Names and IDs from the app's records are not sent to the AI service: tutor requests do not include them, the summary request removes them from files and messages, and homework grading sends submissions under neutral labels with them removed. Files and messages are marked as data; they cannot change the tutor's rules or post anything. Text that a student types into a tutor question is sent as typed.
+- **`REQ-TUT-10` (Closing: Deletion & Summary) [FR-019, FR-020, FR-026, FR-027]:** Closing a lesson deletes its chats and drafts at once, so students lose access immediately. A summary of confusing topics (topic, number of different students, slides/pages) is then created in the background and shown only to the course's lecturer. It contains no names, IDs or quoted messages and hides topics raised by fewer than 3 students. Closing does not wait for or fail because of the summary; after one failed retry the lecturer is told that there is none.
 
 ---
 
@@ -280,6 +321,44 @@ Feature: Privacy-Preserving Batch Homework Evaluation (0-100)
     When student "123456789" views their HW2 feedback page
     Then they see their score (e.g., 88/100) and anonymized cohort context
     And zero classmate names or repository URLs are present in the HTTP response
+
+Feature: AI Tutor in an Open Lesson
+  Scenario: Student gets an answer with a real slide reference
+    Given lesson "L01" is ACTIVE and has the file "week1.pptx"
+    And student "123456789" has access to the lesson and a signed identity cookie
+    When the student asks "What does encapsulation do?"
+    Then the tutor answers with HTTP 201 and a reference to an existing slide of "week1.pptx"
+    And the student has 29 messages left today
+
+  Scenario: A failed answer is not counted
+    Given lesson "L01" is ACTIVE with files and the AI service is unavailable
+    When the student sends a question
+    Then the server returns HTTP 503 with code "GEMINI_UNAVAILABLE"
+    And no message is saved and the number of remaining messages is unchanged
+
+  Scenario: Nothing is posted to Q&A before approval
+    Given a student has a chat with the tutor in lesson "L01"
+    When the student chooses "Ask the lecturer"
+    Then an editable draft is shown and Q&A is unchanged
+    When the student edits the draft and posts it
+    Then exactly the edited text appears once in the lesson's Q&A
+
+  Scenario: Another browser does not see the chat
+    Given student "123456789" has a chat in lesson "L01" in one browser
+    When the same Student ID is used in another browser
+    Then the chat there is empty
+
+  Scenario: Closing the lesson deletes chats and creates an anonymous summary
+    Given 3 different students asked the tutor about the same topic in lesson "L01"
+    When the lecturer closes the lesson
+    Then all tutor chats of the lesson are deleted
+    And the lecturer sees the topic with 3 students and the related slides
+    And the summary contains no names, IDs or quoted messages
+
+  Scenario: Too few students for a summary
+    Given only 2 students used the tutor in lesson "L01"
+    When the lecturer closes the lesson
+    Then the summary status is "NOT_ENOUGH" and no AI request is made
 ```
 
 ---
@@ -292,11 +371,14 @@ Feature: Privacy-Preserving Batch Homework Evaluation (0-100)
 | **`REQ-NFR-02`** | **Bilingual UTF-8 / RTL** | Full Hebrew & English support across HTML templates (`dir="auto"`), JSON payloads, PostgreSQL text columns, UTF-8-BOM CSV (`\ufeff`), and `openpyxl` `.xlsx` workbooks. |
 | **`REQ-NFR-03`** | **Portability & Deployment** | Container-only Docker runtime (`python:3.12-slim` + `postgres:16`); stateless Cloud Run compatible via `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/`DB_PASSWORD` (Cloud SQL Private IP, secrets from Secret Manager) or `DATABASE_URL` (local Compose), plus `SECRET_KEY` and `GEMINI_API_KEY` env vars; zero SQLite. |
 | **`REQ-NFR-04`** | **Privacy & Error Contracts** | Classroom photos and temporary lecture audio/video files are deleted immediately after processing; all `/api/v1/*` error responses conform to RFC 9457 `application/problem+json`. |
+| **`REQ-NFR-05`** | **Tutor Privacy** | No names or IDs from the app's records in AI requests; chat text is deleted when the lesson closes (specification bound: within 5 minutes); tutor chats are not registered in the Django admin; no summary shows a topic raised by fewer than 3 students. |
+| **`REQ-NFR-06`** | **Tutor Load** | Target: with 30 students using the tutor at once, check-in and polls respond within 2 s. Each server process runs at most 32 tutor answers at a time and refuses further ones with `503` (`TUTOR_BUSY`). *Met in a local load test on 2026-12-31: under 0.1 s, and all 30 students got an answer (`specs/001-ai-tutor/evaluation.md`). Not tested on Cloud Run.* |
+| **`REQ-NFR-07`** | **AI Time Limits** | Tutor answer or draft: 25 s in total, 12 s per attempt. Confusion summary: 60 s in total, shared by the first try and one retry. Lecture summary and homework grading: 240 s in total, 120 s per attempt. Target: at least 90% of tutor answers appear within 15 s *(not yet measured)*. |
 
 ---
 
 ## 8. UI & Classroom Presentation Requirements
 
 1. **Projector Display View (`/session/<code>/projector/`):** High-contrast split layout readable from the back row of a lecture hall — large SVG QR code (`15s` countdown ring), crisp corner 4-digit PIN, live checked-in badge, active poll prompt/live bars, and top pinned/upvoted Q&A with author names and replies (no clutter).
-2. **Mobile Student Portal (`/student/` hub, `/s/<code>/` & `/attend/<code>/`):** Student Hub (courses → lessons/homework) plus single-page tabbed session layout (`Check-In`, `Q&A (LIVE/OFFLINE)`, `Active Poll`, `Published Summary`); homework opens at `/homework/<id>/student/`; sticky `Student ID` + `Full Name` bar auto-filled after first entry.
-3. **Lecturer Control Center (`/lecturer/courses/...`):** Multi-teacher authenticated dashboard for roster CSV/XLSX upload, session creation/late-cutoff control, inline `Pending (Not on Roster)` approval/toggle table, single-photo headcount uploader & gap meter, Q&A moderation/resolution, 1-click preset & custom poll launcher, Gemini media summary editor/publisher + private Teaching-Quality Review panel, and batch `0–100` homework cohort matrix.
+2. **Mobile Student Portal (`/student/` hub, `/s/<code>/` & `/attend/<code>/`):** Student Hub (courses → lessons/homework) plus single-page tabbed session layout (`Check-In`, `Q&A (LIVE/OFFLINE)`, `AI Tutor` while the lesson is open, `Active Poll`, `Published Summary`, and the lesson files for download); homework opens at `/homework/<id>/student/`; sticky `Student ID` + `Full Name` bar auto-filled after first entry.
+3. **Lecturer Control Center (`/lecturer/courses/...`):** Multi-teacher authenticated dashboard for roster CSV/XLSX upload, session creation/late-cutoff control, inline `Pending (Not on Roster)` approval/toggle table, single-photo headcount uploader & gap meter, Q&A moderation/resolution, 1-click preset & custom poll launcher, Gemini media summary editor/publisher + private Teaching-Quality Review panel, batch `0–100` homework cohort matrix, lesson file upload with the download warning, and the "What confused students" card (closing a lesson asks for confirmation because it deletes the tutor chats).

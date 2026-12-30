@@ -31,8 +31,31 @@ All backend dependencies, database engines, computer-vision libraries, and tests
 | Layer | Tool / Library | Measured Container Version | Target Role & Verification Status |
 | :--- | :--- | :--- | :--- |
 | **Lecture-Hall Headcount (CV)** | **`opencv-python-headless` + `onnxruntime` + `numpy` (`YOLOv8n` ONNX)** | `opencv-python-headless 5.0.0`, `onnxruntime 1.32.0`, `numpy 2.5.4` | Local CPU `person` class detection on a single uploaded classroom photo. Avoids heavyweight PyTorch (~2 GB image bloat) and keeps student faces off external cloud APIs. **Uploaded photo bytes are decoded in RAM and discarded immediately after counting; only the integer count persists.** *(Status: **Verified** in `python:3.12-slim` against real assignment lecture-hall photo.)* |
-| **AI Media & Grading Engine** | **Google Gemini API (`google-genai`, `pydantic`, `gemini-3.5-flash-lite`)** | `google-genai 3.3.0`, `pydantic 2.14.3` | **Exclusive AI provider — zero local/deterministic mock fallback.** Migrated from deprecated `gemini-2.5-flash` (which faces Google deprecation/rerouting) to **`gemini-3.5-flash-lite`** (default, set by `GEMINI_MODEL`); on 503/429/404 the service retries once and then falls back to `gemini-3.5-flash` and `gemini-3.1-flash-lite`. Part 5 processes `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` audio/video uploads into structured 4-section student draft summaries plus a private lecturer teaching-quality review. Part 6 runs batch comparative evaluation outputting a `0–100` numeric score, qualitative feedback, and anonymized peer context. *(Status: **SDK & Structured JSON Schemas Verified** in container; **both Part 5 lecture summary + private teaching-quality review (`.vtt` transcript + `.m4a` audio, 2026-11-30) and Part 6 batch homework review (2026-11-25) verified live** against the real Gemini API — see §3.2.)* |
+| **AI Media & Grading Engine** | **Google Gemini API (`google-genai`, `pydantic`, `gemini-3.5-flash-lite`)** | `google-genai 3.3.0`, `pydantic 2.14.3` | **Exclusive AI provider — zero local/deterministic mock fallback.** Migrated from deprecated `gemini-2.5-flash` (which faces Google deprecation/rerouting) to **`gemini-3.5-flash-lite`** (default, set by `GEMINI_MODEL`); on 503/429 the service retries once and then falls back (at once on 404) to `gemini-3.5-flash` and `gemini-3.1-flash-lite`. Part 5 processes `.vtt`/`.srt`/`.txt` transcripts, raw text, or `.mp4`/`.m4a`/`.mp3` audio/video uploads into structured 4-section student draft summaries plus a private lecturer teaching-quality review. Part 6 runs batch comparative evaluation outputting a `0–100` numeric score, qualitative feedback, and anonymized peer context. *(Status: **SDK & Structured JSON Schemas Verified** in container; **both Part 5 lecture summary + private teaching-quality review (`.vtt` transcript + `.m4a` audio, 2026-11-30) and Part 6 batch homework review (2026-11-25) verified live** against the real Gemini API — see §3.2.)* |
 | **GitHub Repo Inspection** | **GitHub REST API (`httpx`)** | `httpx 0.28.1` | Reads student-submitted public GitHub repository URLs safely (`default_branch` resolution, extension allowlists, vendor skipping, `150 KB` byte cap, RFC 9457 `404` mapping). *(Status: **Verified** in `python:3.12-slim`.)* |
+
+### 2.3 AI Tutor Tools and Locked Versions
+| Layer | Tool / Library | Locked Version | Purpose & Notes |
+| :--- | :--- | :--- | :--- |
+| **PDF Text** | **`pypdfium2`** | `5.16.1` | Reads lesson and homework PDFs page by page. In a test with a Hebrew PDF, `pypdf` returned the words of each Hebrew line in reverse order and `pypdfium2` returned them correctly. It has a permissive licence and adds about 9 MB. PDFium is not thread-safe, so `DocumentTextExtractor` holds one process-wide lock around every call. |
+| **PowerPoint Text** | **`python-pptx`** | `1.0.2` | Reads slide text, tables, grouped shapes and speaker notes, keeping the slide numbers used in references. |
+| **Dependency Locking** | **`uv` (`uv pip compile`)** | run when regenerating | `requirements.in` lists the direct dependencies. `requirements.txt` is compiled from it (the command is at the top of `requirements.in`) and pins every version, so builds are repeatable. |
+
+**Known limit:** a PDF line that mixes Hebrew and English came out with its parts reordered in both PDF readers, although the words were intact. PowerPoint files are an option when results are poor. Scanned pages have no text and are reported to the lecturer.
+
+The versions in the tables above are those measured in the earlier spikes. The locked versions now include `Django 5.2.19`, `gunicorn 27.0.1`, `psycopg 3.3.9`, `google-genai 3.6.1`, `pydantic 2.14.4`, `numpy 2.5.5` and `opencv-python-headless 5.1.0.95`.
+
+### 2.4 Gemini Notes for the AI Tutor
+- **Structured output:** tutor answers, question drafts and confusion summaries request JSON with a Pydantic response schema, and the reply is validated and checked in code before it is saved or shown.
+- **Model fallback:** `GEMINI_MODEL` first, then `gemini-3.5-flash` and `gemini-3.1-flash-lite`. A busy model (503/429) is retried once. A missing model (404) or a timeout moves to the next model. Every call has a time limit (see SDD ADR-11).
+- **Cost (checked 2026-12-30):** at $0.30 per million input tokens and $2.50 per million output tokens, a question on a full-size lesson of about 50,000 tokens costs roughly $0.02 before any caching discount. The default model accepts 1,048,576 input tokens.
+- **Recommendation for real students:** use a paid Gemini project. Google's terms say human reviewers may read what is sent through unpaid services, and ask not to send personal information there. Free per-minute request limits may also be too low for a class. Limits apply to the whole project, so check the real values in the account. Google still logs paid requests for a limited time.
+
+### 2.5 Cloud Run Notes
+The application has **not been tested on Cloud Run yet** with these settings.
+- Set `SECRET_KEY` (for example from Secret Manager). With `DEBUG` off the container does not start without it.
+- Use instance-based billing. The confusion summary runs in a thread after the response, and needs CPU then. Otherwise it may be slow or fail, and is shown as failed after 5 minutes.
+- The image runs Gunicorn with 2 processes of 40 threads, which can open up to 80 database connections for request threads in one instance. Check this against the Cloud SQL connection limit and the number of instances.
 
 ---
 

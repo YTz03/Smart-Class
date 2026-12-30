@@ -25,7 +25,7 @@ All paths start with `/api/v1/sessions/<code>/`. Errors use the existing RFC 945
 
 ```json
 {"materials": [{"id": 7, "name": "week5.pptx", "size": 482113, "page_count": 24,
-                "pages_without_text": [9]}]}
+                "download_url": "/api/v1/...", "pages_without_text": [9]}]}
 ```
 
 `pages_without_text` is included only for the lecturer. `POST` returns `201` with one such object.

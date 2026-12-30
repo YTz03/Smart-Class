@@ -31,4 +31,4 @@ RUN SECRET_KEY=build-only-not-a-secret python manage.py collectstatic --noinput
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn smartclass.wsgi:application --bind 0.0.0.0:${PORT:-8000} --worker-class gthread --workers 3 --threads 16 --timeout 120"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn smartclass.wsgi:application --bind 0.0.0.0:${PORT:-8000} --worker-class gthread --workers 2 --threads 40 --timeout 120"]

@@ -10,7 +10,7 @@
 ## 1. Software Test Plan (STP)
 
 ### 1.1 Test Scope & Execution Environment
-All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `postgres:16`)** environment so database constraints, `F()` SQL atomicity, bilingual UTF-8 encoding, and OpenCV/ONNX runtime dependencies are verified under production-identical conditions. Local host `.venv` and SQLite are never used. **Current status:** the full suite (`docker compose exec -T web pytest classroom/tests.py`) runs 39 tests: 36 pass by default and 3 opt-in live-Gemini tests (`TC-AI-SUM-LIVE`, `TC-AI-HW-05-LIVE`) are skipped unless `RUN_LIVE_GEMINI=1` (all 3 live tests passed against the real Gemini API).
+All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `postgres:16`)** environment so database constraints, `F()` SQL atomicity, bilingual UTF-8 encoding, and OpenCV/ONNX runtime dependencies are verified under production-identical conditions. Local host `.venv` and SQLite are never used. **Current status (as of 2026-12-31):** the full suite (`docker compose exec -T web python -m pytest -q`) has 261 passing tests and 5 skipped ones, the opt-in live-Gemini tests, which run only with `RUN_LIVE_GEMINI=1` and a `GEMINI_API_KEY`. The three live tests for lecture summaries and homework grading were verified against the real API (see `tools.md`); the two tutor tests were run against the real API on 2026-12-31 and passed (`specs/001-ai-tutor/evaluation.md`).
 
 ### 1.2 Test Levels & Strategy
 1. **Unit & Service Tests:** Target individual domain models and pure services (`RosterService`, `AttendanceTokenService`, `PhotoHeadcountService`, `SpreadsheetExportService`, `GitHubRepoService`).
@@ -19,6 +19,12 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 4. **External Dependency Isolation vs. Live Smoke:**
    - CI suite mocks external HTTP responses from `google-genai` and GitHub REST API while testing retry/error handling (`503` on Gemini failure — **no mock fallback generator**).
    - Pre-demo manual/live smoke checks verify real `GEMINI_API_KEY` media summarization, GitHub batch `0–100` grading, and CPU `YOLOv8n`/`YOLO11n` ONNX counting against real classroom photos.
+5. **AI Tutor Tests:**
+   - **Fake Gemini:** the client is replaced by a mock (`fake_gemini` fixture in `classroom/conftest.py`), so prompts, reply checking, limits and failures are tested without network calls. The closing summary thread is replaced by default and run by the test.
+   - **Opt-in live tests:** one for tutor answers (covered and not covered) and one for a shared-confusion summary.
+   - **Transaction and thread tests:** `django_db(transaction=True)` tests with real threads on PostgreSQL cover simultaneous messages, approvals, uploads and closings, and closing while an answer is prepared.
+   - **Load test:** `scripts/tutor_load_test.py` starts the real server with a fake AI that waits 10 seconds, lets 30 students ask the tutor at once and times check-ins, votes and polls (limit 2 seconds), then repeats without the tutor as a baseline. It runs only against an empty, throwaway database (commands in the script). Result on 2026-12-31: check-in and polls under 0.1 s and 30 of 30 students answered, in 3 of 3 runs (`specs/001-ai-tutor/evaluation.md`).
+   - **Manual checks:** the table in `specs/001-ai-tutor/quickstart.md`, at phone and desktop size, in Hebrew and English (done on 2026-12-31 with demo files, uploads only at desktop size; see `evaluation.md`).
 
 ---
 
@@ -41,8 +47,9 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 #### `TC-CORE-03`: Zero-Password Student Identity Enforcement (`Student ID` + `Full Name`)
 - **Target Classes:** `AttendanceRegistrationService`, `ClassroomInteractionService`, `HomeworkSubmission`
 - **Verifies:** `REQ-CORE-03`, `UC-02`, `UC-04`, `UC-05`, `UC-07`
-- **Steps:** Submit check-in, comment, and homework payloads omitting either `student_id` or `student_name` (and valid requests supplying both without login credentials).
-- **Expected Result:** Requests missing either field fail with `422 Unprocessable Entity`; requests supplying both succeed without password login.
+- **Steps:** Check in without a name; post a comment and a homework submission without an identity cookie; submit homework with a cookie but no name; check in with both fields and no password. Send another student's ID in requests to Q&A, poll, homework and student pages.
+- **Expected Result:** Missing name fails with `422`; requests without a signed identity cookie fail with `403`; a valid check-in succeeds without a password; an ID sent in the request is ignored in favour of the cookie.
+- **Tests:** `test_tc_core_03_student_id_and_name_required`, `test_identity_request_id_ignored_in_comment_reply_and_upvote`, `test_identity_request_id_ignored_in_poll_vote_and_live_state`, `test_identity_request_id_ignored_in_homework_review_submit_and_delete`, `test_identity_request_id_ignored_on_student_pages_and_attachment`, `test_tc_sec_cookie_identify_sets_secure_student_cookie`
 
 ---
 
@@ -194,7 +201,7 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 - **Target Classes & Methods:** `GeminiAIService.run_batch_homework_review()`
 - **Verifies:** `REQ-AI-HW-05`
 - **Steps:** Run a batch review with a mocked Gemini client and capture the `contents` sent to `generate_content`.
-- **Expected Result:** The prompt includes the rubric-derivation rule (100-point rubric applied to every student), the "2 or more submissions" shared-mistake rule, the individual-mistake rule, the privacy rule (no names/IDs/URLs in peer insights), the `cohort_summary` instruction, and every submission's `STUDENT_ID`. *(Deterministic; verifies the prompt, not the model's behavior.)*
+- **Expected Result:** The prompt includes the rubric-derivation rule (100-point rubric applied to every student), the "2 or more submissions" shared-mistake rule, the individual-mistake rule, the privacy rule (no names/IDs/URLs in peer insights), the `cohort_summary` instruction, and both submissions under the labels `S1` and `S2`, without any student ID. *(Deterministic; verifies the prompt, not the model's behavior.)*
 
 #### `TC-AI-HW-05-LIVE` (`test_live_gemini_batch_review_shared_vs_individual_mistakes`): Opt-in Live Gemini Smoke Test
 - **Target Classes & Methods:** `GeminiAIService.run_batch_homework_review()` against the real Gemini API
@@ -227,13 +234,93 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 
 ---
 
+### 2.7 AI Tutor (`TutorService`, `LessonMaterialService`, `LessonClosingService`)
+
+#### `TC-TUT-01`: Lesson File Upload, Refusals & Limits
+- **Target Classes & Methods:** `LessonMaterialService.add()`, `DocumentTextExtractor.extract()`
+- **Verifies:** `REQ-TUT-01`, `UC-08`
+- **Steps:** Upload supported files; upload unsupported, damaged, protected, oversized and scanned files; exceed the file and text limits, also with two uploads at once; try as a non-owner.
+- **Expected Result:** Supported files are stored with their page or slide count; every refusal is explained (`422`); limits hold under concurrency; only the course's lecturer can add or remove.
+- **Tests:** `test_lecturer_uploads_and_lists_supported_files`, `test_pdf_page_numbers_and_blank_pages`, `test_hebrew_line_keeps_word_order`, `test_pptx_slides_tables_groups_and_speaker_notes`, `test_damaged_file`, `test_password_protected_pdf`, `test_unsupported_types_are_rejected`, `test_bad_uploads_get_422`, `test_scans_without_readable_text_are_rejected`, `test_size_is_checked_before_the_file_is_read`, `test_file_count_limit`, `test_total_text_limit_never_keeps_part_of_a_file`, `test_two_uploads_at_once_cannot_pass_the_limit`, `test_only_the_course_lecturer_may_add_or_remove`, `test_csrf_is_enforced_on_upload_and_remove`
+
+#### `TC-TUT-02`: Download Warning & Byte-Identical Download
+- **Target Classes & Methods:** `lesson_materials_view`, `lesson_material_download_view`
+- **Verifies:** `REQ-TUT-02`, `UC-08`
+- **Steps:** Open the lecturer and student pages; download during and after the lesson; try without access; upload a Hebrew file name.
+- **Expected Result:** The warning is shown; the download equals the upload; no access means no list and no download.
+- **Tests:** `test_lecturer_page_always_shows_the_download_warning`, `test_student_page_has_the_lesson_files_card`, `test_download_is_byte_identical_during_and_after_the_lesson`, `test_hebrew_name_upload_and_download`, `test_no_access_means_no_list_and_no_download`
+
+#### `TC-TUT-03`: Asking While the Lesson Is Open
+- **Target Classes & Methods:** `TutorService.ask()`, `tutor_message_view`
+- **Verifies:** `REQ-TUT-03`, `REQ-NFR-07`, `UC-08`
+- **Steps:** Ask as students with and without access, in open and closed lessons and lessons without files; send empty and too long messages; send follow-ups; omit the CSRF token.
+- **Expected Result:** Only valid questions in an open lesson with files are answered; history is limited; time limits are applied.
+- **Tests:** `test_question_is_answered_and_saved_with_a_real_reference`, `test_only_students_with_access_can_use_the_tutor`, `test_closed_lesson_refuses_and_says_why`, `test_lesson_without_files_has_no_tutor`, `test_empty_or_too_long_message_is_refused`, `test_longest_allowed_message_and_bad_requests`, `test_history_is_limited`, `test_time_limits`, `test_the_retry_shares_one_deadline`, `test_changes_need_a_csrf_token`, `test_live_state_only_says_whether_the_tutor_is_available`
+
+#### `TC-TUT-04`: Grounded Answers, References & Language Rules
+- **Target Classes & Methods:** `TutorService`, `TutorAnswerSchema`
+- **Verifies:** `REQ-TUT-04`, `REQ-TUT-05`, `UC-08`
+- **Steps:** Return false and repeated references, unusable replies and non-lesson kinds from the fake AI; change the lesson files during a chat; inspect the prompt rules and the student page.
+- **Expected Result:** Only existing references are shown (at most 5); an unusable reply is retried once; other kinds have no references; the rules require the question's language; answers are labelled AI-generated.
+- **Tests:** `test_false_references_are_removed_repeats_dropped_and_five_kept`, `test_unusable_reply_is_asked_once_more`, `test_two_unusable_replies_give_an_error_that_is_not_counted`, `test_other_kinds_have_no_references`, `test_changed_files_are_used_and_earlier_messages_stay`, `test_rules_cover_language_plain_text_kinds_and_materials_only`, `test_student_page_labels_ai_answers_and_links_to_qa`, `test_live_gemini_tutor_covered_and_uncovered`
+
+#### `TC-TUT-05`: Daily Limit, Failures, Resends & Parallel Answers
+- **Target Classes & Methods:** `TutorService`, `TutorDailyUsage`, `GeminiClient`
+- **Verifies:** `REQ-TUT-06`, `REQ-NFR-06`, `UC-08`
+- **Steps:** Reach the limit, also with simultaneous messages; make the AI fail; resend a request; let a request expire; fill all answer slots.
+- **Expected Result:** The limit cannot be passed; failures are refunded once; a resend does not create a second answer; a busy tutor refuses; the answer slot is always released.
+- **Tests:** `test_daily_limit`, `test_daily_limit_applies_to_drafts`, `test_ai_failure_is_not_counted_and_can_be_retried`, `test_repeated_request_returns_the_saved_answer`, `test_two_messages_at_once_in_one_chat_give_one_answer`, `test_messages_sent_together_cannot_pass_the_daily_limit`, `test_recent_unfinished_request_blocks_new_messages`, `test_expired_request_is_returned_once_at_the_next_message`, `test_late_answer_of_an_expired_attempt_is_discarded`, `test_busy_tutor`, `test_slot_is_released_after_success_failure_and_limit`, `test_timeout_goes_to_next_model`, `test_missing_key_gives_students_a_plain_message`
+
+#### `TC-TUT-06`: Draft & Approve a Question for the Lecturer
+- **Target Classes & Methods:** `TutorService.draft()`, `TutorService.approve_draft()`
+- **Verifies:** `REQ-TUT-07`, `UC-08`
+- **Steps:** Request a draft with and without a chat; edit and approve it, anonymously and not; approve twice, from another browser, after closing and after deleting the chat.
+- **Expected Result:** Nothing is posted before approval; the edited text is posted exactly once; invalid approvals are refused.
+- **Tests:** `test_a_draft_is_suggested_counted_and_nothing_is_posted`, `test_a_draft_needs_a_chat`, `test_a_new_draft_replaces_the_previous_one`, `test_the_edited_text_is_posted_once_to_qa`, `test_anonymous_to_classmates_but_not_to_the_lecturer`, `test_a_bad_text_or_name_is_refused_and_the_draft_stays`, `test_two_approvals_at_once_post_once`, `test_another_student_or_browser_cannot_approve`, `test_closing_loses_the_draft_and_keeps_posted_questions`, `test_deleting_the_chat_loses_the_draft`, `test_the_page_offers_to_ask_the_lecturer`
+
+#### `TC-TUT-07`: Chat Privacy: Browser Key, Identity Change & Deletion
+- **Target Classes & Methods:** `TutorConversation`, `tutor_chat_view`, cookie helpers in `views.py`
+- **Verifies:** `REQ-TUT-08`, `REQ-NFR-05`, `UC-08`
+- **Steps:** Open the chat from another browser, with a forged key and as another student; change identity; delete the chat; check the Django admin registry.
+- **Expected Result:** Only the same browser and identity see the chat; deletion does not reset the limit; tutor models are not in the admin.
+- **Tests:** `test_browser_key_cookie`, `test_another_browser_or_a_forged_key_sees_nothing`, `test_the_key_alone_does_not_open_another_students_chat`, `test_identity_change_or_clear_removes_the_key`, `test_student_deletes_the_chat_without_resetting_the_limit`, `test_deleting_a_chat_returns_an_unfinished_message`, `test_tutor_models_are_not_registered_in_admin`
+
+#### `TC-TUT-08`: No Identities Sent to the AI & Hidden Instructions
+- **Target Classes & Methods:** `TutorService`, `LessonClosingService`, `GeminiAIService.redact_values()`
+- **Verifies:** `REQ-TUT-09`, `REQ-NFR-05`
+- **Steps:** Capture the prompts of answers, drafts, summaries and homework grading; put instructions and block delimiters into files and messages.
+- **Expected Result:** Recorded names and IDs are not sent (typed text in tutor questions is sent as typed); data cannot close its block; grading results reach the right student through labels.
+- **Tests:** `test_prompt_has_all_files_first_history_and_no_identity`, `test_draft_prompt_has_the_chat_and_no_identity`, `test_prompt_has_no_recorded_name_or_id_and_data_stays_data`, `test_no_names_ids_or_repo_urls_are_sent`, `test_results_reach_the_right_student_in_any_order`, `test_hidden_instructions_stay_inside_the_data_blocks`
+
+#### `TC-TUT-09`: Closing Deletes Chats & Reopening Starts Empty
+- **Target Classes & Methods:** `LessonClosingService.close()`, `open()`, `toggle()`
+- **Verifies:** `REQ-TUT-10`, `REQ-NFR-05`, `UC-08`
+- **Steps:** Close and reopen lessons with chats, unfinished requests and answers or drafts in progress; close twice at once; roll the closing back.
+- **Expected Result:** Chats are deleted in the closing transaction; unfinished messages are refunded once; late answers are not shown; one summary per closing.
+- **Tests:** `test_closing_deletes_all_chats_and_reopening_starts_empty`, `test_closing_returns_unfinished_messages_once`, `test_lesson_closes_during_an_answer`, `test_closing_or_deleting_during_a_draft`, `test_closing_twice_at_once_gives_one_summary`, `test_nothing_starts_if_closing_is_rolled_back`, `test_reopening_and_closing_again_adds_a_second_summary`
+
+#### `TC-TUT-10`: Anonymous Confusion Summary
+- **Target Classes & Methods:** `LessonClosingService`, `ConfusionSummary`, `confusion_summaries_view`
+- **Verifies:** `REQ-TUT-10`, `REQ-NFR-05`, `REQ-NFR-07`, `UC-08`
+- **Steps:** Close lessons with few and many students; return small topics and titles that name or quote a student; make the AI fail once and twice; read as the owner and others.
+- **Expected Result:** Students are counted in code, small or identifying topics are dropped, closing does not wait, one retry is made, failure is reported and only the owner reads summaries.
+- **Tests:** `test_students_are_counted_in_code_and_small_topics_are_hidden`, `test_one_student_in_two_browsers_is_one_student`, `test_two_students_in_three_browsers_need_no_ai`, `test_titles_that_name_or_quote_a_student_are_dropped`, `test_labels_are_never_saved_or_shown`, `test_deleted_messages_are_left_out`, `test_closing_without_messages_is_not_enough_at_once`, `test_closing_does_not_wait_for_the_ai`, `test_one_retry_succeeds`, `test_failure_after_the_retry`, `test_both_attempts_share_the_time_limit`, `test_lesson_closes_even_if_the_thread_cannot_start`, `test_old_pending_summary_is_shown_as_failed`, `test_only_the_course_lecturer_can_read_summaries`, `test_lecturer_page_has_the_card_and_warns_before_closing`, `test_live_gemini_summary_of_a_shared_confusion`
+
+#### `TC-TUT-MAN`: Checks That Need People or Measurements (**not done**)
+- **Verifies:** `REQ-TUT-04`, `REQ-TUT-05`, `REQ-NFR-06`, `REQ-NFR-07`
+- **Real slides evaluation (not done):** at least 20 questions on real course slides, 5 or more not covered; targets from the specification: at least 85% of covered answers correct, all references existing and at least 90% relevant, at least 90% of uncovered questions admitted as such.
+- **Student trial (not done):** at least 5 students; a first question within 30 seconds of entering the lesson and an average "this helped me understand" rating of at least 4 out of 5.
+- **Real answer times (not done):** 90% of real answers within 15 s, measured together with the real slides evaluation.
+
+---
+
 ## 3. Complete Requirements Traceability Matrix (RTM)
 
 | SoW Section | SRS Req ID | Requirement Summary | Use Case | SDD Service / Component | EDD Class & Method | STD Test Case |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Foundation | `REQ-CORE-01` | Multi-teacher Django auth & course ownership | `UC-01` | Auth & Controllers | `LecturerUser`, `Course` | `TC-CORE-01` |
 | Foundation | `REQ-CORE-02` | CSV/XLSX roster upload (`Student ID`, `Full Name`) | `UC-01` | `RosterService` | `RosterService.import_roster_file()`, `CourseRosterEntry` | `TC-CORE-02` |
-| Foundation | `REQ-CORE-03` | Passwordless Student `ID + Full Name` entry | `UC-02`..`07` | Registration & Interactions | `AttendanceRegistrationService`, `ClassroomInteractionService` | `TC-CORE-03` |
+| Foundation | `REQ-CORE-03` | Passwordless Student `ID + Full Name` entry, signed-cookie identity | `UC-02`..`07` | Registration & Interactions | `AttendanceRegistrationService`, `ClassroomInteractionService` | `TC-CORE-03` |
 | Part 1 | `REQ-ATT-01` | 15s HMAC QR SVG + corner 4-digit PIN (`30s` grace; QR `45s` without saved identity) | `UC-02` | `AttendanceTokenService` | `AttendanceTokenService.generate_token_and_pin()`, `verify_token_or_pin()` | `TC-ATT-01` |
 | Part 1 | `REQ-ATT-02` | ID roster match & `Pending (Not on Roster)` moderation | `UC-02` | `RosterService`, `AttendanceRegistrationService` | `RosterService.find_by_student_id()`, `moderate_pending()` | `TC-ATT-02` |
 | Part 1 | `REQ-ATT-03` | Signed device cookie anti-cheat (`409` lock) | `UC-02` | `AttendanceRegistrationService` | `AttendanceRegistrationService.register_check_in()`, `AttendanceRecord` | `TC-ATT-03` |
@@ -259,7 +346,20 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 | Part 6 | `REQ-AI-HW-04` | Future-only deadlines, edit/delete, submission delete | `UC-07` | Homework views | `HomeworkAssignment.is_past_due()`, `edit_homework_view`, `api_delete_homework_submission` | `TC-HW-DEADLINE-01` |
 | Part 6 | `REQ-AI-HW-05` | Auto-derived rubric & class-wide shared-mistake feedback | `UC-07` | `GeminiAIService` | `run_batch_homework_review()` prompt + `HomeworkBatchReviewSchema` | `TC-AI-HW-05` (prompt) + `TC-AI-HW-05-LIVE` (opt-in live) |
 | Hub | `REQ-HUB-01` | Two-level Student Hub | `UC-02`..`07` | Student views | `student_hub_view`, `student_course_detail_view` | `TC-HUB-01` |
+| Part 7 | `REQ-TUT-01` | Lesson files: upload, checks, limits (FR-001–003) | `UC-08` | `LessonMaterialService` | `LessonMaterialService.add()`, `DocumentTextExtractor.extract()` | `TC-TUT-01` |
+| Part 7 | `REQ-TUT-02` | Download as uploaded & warning (FR-004–005) | `UC-08` | `LessonMaterialService` | `lesson_material_download_view` | `TC-TUT-02` |
+| Part 7 | `REQ-TUT-03` | Free questions while open (FR-006, 010, 011) | `UC-08` | `TutorService` | `TutorService.ask()` | `TC-TUT-03` |
+| Part 7 | `REQ-TUT-04` | Grounded answers & references (FR-007–009) | `UC-08` | `TutorService`, `GeminiClient` | `TutorAnswerSchema`, `TutorService.ask()` | `TC-TUT-04`, `TC-TUT-MAN` |
+| Part 7 | `REQ-TUT-05` | Language, direction & AI label (FR-012–013) | `UC-08` | `TutorService`, tutor page | `TUTOR_RULES`, `_student_tutor.html` | `TC-TUT-04`, `TC-TUT-MAN` |
+| Part 7 | `REQ-TUT-06` | Daily limit & failures (FR-014–015) | `UC-08` | `TutorService` | `TutorDailyUsage`, `TutorService.remaining_today()` | `TC-TUT-05` |
+| Part 7 | `REQ-TUT-07` | Draft, approve, post once (FR-016–018) | `UC-08` | `TutorService` | `draft()`, `approve_draft()` | `TC-TUT-06` |
+| Part 7 | `REQ-TUT-08` | Chat privacy & deletion (FR-022–024) | `UC-08` | `TutorService`, tutor views | `TutorConversation`, `delete_chat()` | `TC-TUT-07` |
+| Part 7 | `REQ-TUT-09` | No identities to AI, injection (FR-021, 025) | `UC-08` | `TutorService`, `LessonClosingService`, `GeminiAIService` | `as_data()`, `redact_values()` | `TC-TUT-08` |
+| Part 7 | `REQ-TUT-10` | Closing: deletion & anonymous summary (FR-019, 020, 026, 027) | `UC-08` | `LessonClosingService` | `close()`, `ConfusionSummary` | `TC-TUT-09`, `TC-TUT-10` |
 | NFRs | `REQ-NFR-01` | Classroom concurrency & `<300ms` latency | All | PostgreSQL + ORM | `UniqueConstraint`, `F()` atomic updates | `TC-NFR-01` |
 | NFRs | `REQ-NFR-02` | Bilingual Hebrew/English UTF-8 & BOM support | All | Templates & `SpreadsheetExportService` | `csv` UTF-8-BOM, `openpyxl` `.xlsx` | `TC-NFR-01` |
 | NFRs | `REQ-NFR-03` | Container-only Docker & GCP Cloud Run portability | All | Runtime Container | 12-factor env config (`DATABASE_URL`, `postgres:16`) | `TC-NFR-02` |
 | NFRs | `REQ-NFR-04` | Immediate CV/media purge & RFC 9457 errors | All | `PhotoHeadcountService`, `ProblemDetailsErrorHandler` | `count_students_from_bytes()`, `application/problem+json` | `TC-NFR-02` |
+| NFRs | `REQ-NFR-05` | Tutor privacy | `UC-08` | `TutorService`, `LessonClosingService` | `delete_lesson_chats()`, `redact_values()` | `TC-TUT-07` to `TC-TUT-10` |
+| NFRs | `REQ-NFR-06` | 30-student load target | `UC-08` | `TutorService` | `_AnswerSlot` | `TC-TUT-05`; load script `scripts/tutor_load_test.py` (met locally) |
+| NFRs | `REQ-NFR-07` | AI time limits | `UC-08` | `GeminiClient` | `GeminiClient.generate()`, `settings.py` | `TC-TUT-03`, `TC-TUT-10`; answer times `TC-TUT-MAN` (not done) |

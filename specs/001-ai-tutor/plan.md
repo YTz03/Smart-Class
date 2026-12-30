@@ -78,9 +78,9 @@ per lesson
 ### Closing a lesson
 
 1. In one transaction: lock the lesson, copy student messages into memory with neutral labels, delete all
-   conversations, mark the lesson closed, and add a summary row: `PENDING` if there were
-   messages, otherwise `NOT_ENOUGH`.
-2. If there were messages, start a background thread after the transaction is saved. The lecturer's page returns immediately.
+   conversations, mark the lesson closed, and add a summary row: `PENDING` if at least
+   3 students sent messages, otherwise `NOT_ENOUGH`.
+2. If the summary is `PENDING`, start a background thread after the transaction is saved. The lecturer's page returns immediately.
 3. The thread calls Gemini, retries once, applies the privacy checks and saves the result or `FAILED`.
 
 ### Pages
