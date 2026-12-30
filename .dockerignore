@@ -1,0 +1,25 @@
+# Keep secrets, VCS data, local tooling, specs and caches out of the image.
+.git
+.gitignore
+.dockerignore
+.env
+.env.*
+.claude
+.specify
+specs
+docs
+README.md
+Dockerfile
+docker-compose.yml
+.DS_Store
+**/.DS_Store
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+staticfiles
+.venv
+venv
+.vscode
+.idea
+*.log
+pgdata

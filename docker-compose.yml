@@ -1,3 +1,5 @@
+# Local development only. For production, run the image with DEBUG unset (False)
+# and a real SECRET_KEY supplied by the environment.
 services:
   db:
     image: postgres:16
@@ -18,9 +20,10 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${WEB_PORT:-8000}:8000"
     environment:
-      SECRET_KEY: "${SECRET_KEY:-smartclass-dev-secret-change-in-production-2026}"
+      # No built-in secret: settings.py uses a development key only while DEBUG is on.
+      SECRET_KEY: "${SECRET_KEY:-}"
       DEBUG: "${DEBUG:-True}"
       ALLOWED_HOSTS: "${ALLOWED_HOSTS:-localhost,127.0.0.1,web}"
       DATABASE_URL: "postgres://smartclass:smartclass@db:5432/smartclass"

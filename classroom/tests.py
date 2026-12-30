@@ -2,6 +2,8 @@ import io
 import json
 import os
 import pathlib
+import subprocess
+import sys
 import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import openpyxl
 import pytest
+from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
@@ -2867,3 +2870,55 @@ def test_tc_hw_deadline_edit_and_delete():
     r_del = prof_client.post(f"/lecturer/homework/{hw2.id}/delete/")
     assert r_del.status_code == 302
     assert not HomeworkAssignment.objects.filter(pk=hw2.id).exists()
+
+
+def _run_settings_probe(env_overrides: dict[str, str]) -> subprocess.CompletedProcess:
+    env = {"PATH": os.environ.get("PATH", "")}
+    env.update(env_overrides)
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import smartclass.settings as s; print(s.DEBUG, s.SESSION_COOKIE_SECURE)",
+        ],
+        cwd=django_settings.BASE_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_settings_debug_off_without_secret_key_refuses_to_start():
+    result = _run_settings_probe({})
+    assert result.returncode != 0
+    assert "SECRET_KEY" in result.stderr
+
+
+def test_settings_debug_off_with_secret_key_uses_secure_cookies():
+    result = _run_settings_probe({"SECRET_KEY": "test-secret-key-not-real"})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False True"
+
+
+def test_settings_debug_on_without_secret_key_uses_dev_key_and_insecure_cookies():
+    result = _run_settings_probe({"DEBUG": "True"})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "True False"
+
+
+@pytest.mark.django_db
+def test_tc_sec_cookie_identify_sets_secure_student_cookie(settings):
+    settings.SESSION_COOKIE_SECURE = True
+    lecturer = _create_lecturer("prof_secure_cookie")
+    _course, session = _create_course_and_session(lecturer, code="CS_SEC")
+    client = Client()
+    res = client.post(
+        f"/api/v1/sessions/{session.session_code}/identify/",
+        data=json.dumps({"student_id": "318920105"}),
+        content_type="application/json",
+    )
+    assert res.status_code == 200
+    morsel = res.cookies["smartclass_student_id"]
+    assert morsel["secure"] is True
+    assert morsel["httponly"] is True

@@ -2,12 +2,25 @@ import os
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from django.core.exceptions import ImproperlyConfigured
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.environ.get(
-    "SECRET_KEY", "smartclass-dev-only-secret-key-change-me-2026"
-).strip()
-DEBUG = os.environ.get("DEBUG", "True").lower() in ("1", "true", "yes")
+DEBUG = os.environ.get("DEBUG", "False").strip().lower() in ("1", "true", "yes")
+
+_DEV_SECRET_KEY = "smartclass-dev-only-secret-key-change-me-2026"
+SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = _DEV_SECRET_KEY
+    else:
+        raise ImproperlyConfigured(
+            "SECRET_KEY must be set when DEBUG is off. "
+            "Set the SECRET_KEY environment variable, or set DEBUG=True for local development."
+        )
+
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
 ALLOWED_HOSTS = [
     h.strip()
     for h in os.environ.get(
@@ -129,3 +142,23 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 52_428_800
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 YOLO_MODEL_PATH = os.environ.get("YOLO_MODEL_PATH", "/opt/models/yolov8n.onnx")
+
+
+# AI tutor and AI time limits (see specs/001-ai-tutor/data-model.md).
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw else default
+
+
+TUTOR_DAILY_LIMIT = _env_int("TUTOR_DAILY_LIMIT", 30)
+TUTOR_MAX_MESSAGE_CHARS = _env_int("TUTOR_MAX_MESSAGE_CHARS", 2000)
+TUTOR_HISTORY_MESSAGES = _env_int("TUTOR_HISTORY_MESSAGES", 10)
+TUTOR_ANSWER_DEADLINE_SECONDS = _env_int("TUTOR_ANSWER_DEADLINE_SECONDS", 25)
+TUTOR_ATTEMPT_TIMEOUT_SECONDS = _env_int("TUTOR_ATTEMPT_TIMEOUT_SECONDS", 12)
+TUTOR_MAX_PARALLEL_ANSWERS = _env_int("TUTOR_MAX_PARALLEL_ANSWERS", 12)
+CONFUSION_SUMMARY_DEADLINE_SECONDS = _env_int("CONFUSION_SUMMARY_DEADLINE_SECONDS", 60)
+CONFUSION_MIN_STUDENTS = _env_int("CONFUSION_MIN_STUDENTS", 3)
+GEMINI_LONG_DEADLINE_SECONDS = _env_int("GEMINI_LONG_DEADLINE_SECONDS", 240)
+GEMINI_LONG_ATTEMPT_TIMEOUT_SECONDS = _env_int("GEMINI_LONG_ATTEMPT_TIMEOUT_SECONDS", 120)
+LESSON_MAX_FILES = _env_int("LESSON_MAX_FILES", 5)
+LESSON_MAX_TEXT_CHARS = _env_int("LESSON_MAX_TEXT_CHARS", 120000)

@@ -2,6 +2,7 @@ from datetime import datetime
 import json
 import secrets
 from urllib.parse import quote, unquote
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.signing import BadSignature
@@ -92,6 +93,7 @@ def _set_student_cookie(
             sid,
             httponly=True,
             samesite="Lax",
+            secure=settings.SESSION_COOKIE_SECURE,
             max_age=86400 * 30,
         )
     if student_name is not None:
@@ -102,6 +104,7 @@ def _set_student_cookie(
                 quote(sname, safe=""),
                 httponly=True,
                 samesite="Lax",
+                secure=settings.SESSION_COOKIE_SECURE,
                 max_age=86400 * 30,
             )
         else:
@@ -1056,6 +1059,7 @@ def student_portal_view(request, code: str):
             f"{session.session_code}:{token}",
             httponly=True,
             samesite="Lax",
+            secure=settings.SESSION_COOKIE_SECURE,
             max_age=120,
         )
     return resp
@@ -1514,6 +1518,7 @@ def api_checkin(request, code: str):
                 raw_cookie,
                 httponly=True,
                 samesite="Lax",
+                secure=settings.SESSION_COOKIE_SECURE,
                 max_age=86400 * 7,
             )
         if record.approval_status != AttendanceRecord.ApprovalStatus.REJECTED:
