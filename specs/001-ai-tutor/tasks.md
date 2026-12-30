@@ -96,8 +96,8 @@ names that slide
 - [X] T027 [US2] Create `LessonClosingService` in `classroom/services/lesson_closing.py` with opening and closing that delete all chats of the lesson in the same transaction, and use it in `toggle_session_status_view` in `classroom/views.py`
 - [X] T028 [US2] Add `GET` and `DELETE tutor/` and `POST tutor/messages/` from `contracts/http-api.md` to `classroom/tutor_views.py` and `classroom/urls.py` (after T024 and T026)
 - [X] T029 [US2] Add only `tutor_available` to the live state in `classroom/views.py`
-- [ ] T030 [US2] Create `classroom/templates/classroom/_student_tutor.html` with the first-use notice, chat, AI label, references, remaining messages, delete, errors that keep the typed text, a link to the normal Q&A when an answer is not covered, and automatic text direction; show replies as plain text (after T028)
-- [ ] T031 [US2] Add the "AI Tutor" tab to `classroom/templates/classroom/student_portal.html`, visible only while the lesson is open, cleared when it closes, and with a message that explains why it is unavailable; add an "AI Tutor" button for open lessons to `classroom/templates/classroom/student_course_detail.html` (after T029 and T030)
+- [X] T030 [US2] Create `classroom/templates/classroom/_student_tutor.html` with the first-use notice, chat, AI label, references, remaining messages, delete, errors that keep the typed text, a link to the normal Q&A when an answer is not covered, and automatic text direction; show replies as plain text (after T028)
+- [X] T031 [US2] Add the "AI Tutor" tab to `classroom/templates/classroom/student_portal.html`, visible only while the lesson is open, cleared when it closes, and with a message that explains why it is unavailable; add an "AI Tutor" button for open lessons to `classroom/templates/classroom/student_course_detail.html` (after T029 and T030)
 
 ### Tests for User Story 2
 
