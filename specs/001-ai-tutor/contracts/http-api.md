@@ -49,12 +49,16 @@ tutor's message and `remaining_today`. Sending a finished `request_id` again ret
 with `200` and does not count again. The message fields and `remaining_today` are at the top level.
 A chat deleted while its answer was being prepared gives `409 CONFLICT`.
 
-`POST tutor/draft/` takes `{"request_id": "<uuid>"}` and returns `{"draft_id": "<uuid>", "body": "...",
-"remaining_today": 26}`. It needs at least one message in the chat and counts as one message.
+`POST tutor/draft/` takes `{"request_id": "<uuid>"}` and returns `201` with `{"draft_id": "<uuid>",
+"body": "...", "remaining_today": 26}`. It needs at least one message in the chat (`422` otherwise) and
+counts as one message. It shares the one-at-a-time rule of messages. The draft text is not stored, so a
+repeated `request_id` is not replayed: it makes a new draft, which counts again.
 
 `POST tutor/draft/approve/` takes `{"draft_id": "<uuid>", "body": "<approved text>",
-"is_anonymous_to_peers": true}` and returns `201` with the Q&A comment's ID. A draft works once. A new
-draft replaces the previous one. Cancelling needs no request.
+"is_anonymous_to_peers": true, "student_name": "..."}` and returns `201` with `{"id": <Q&A comment ID>}`.
+The name, the text rules (not empty, no length limit) and the live/offline mode are those of the existing
+Q&A endpoint. It does not count as a message. A draft works once. A new draft replaces the previous one.
+In a closed lesson it gives `409 TUTOR_LESSON_CLOSED`. Cancelling needs no request.
 
 ## Lecturer summary
 

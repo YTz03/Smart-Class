@@ -26,9 +26,35 @@
       <textarea id="tutor-input" class="form-control mb-2" rows="2" maxlength="2000" dir="auto" placeholder="Type your question..."></textarea>
       <button type="submit" class="btn btn-primary" id="tutor-send"><i class="bi bi-send me-1"></i>Send</button>
     </form>
+    <div class="border rounded-3 p-3 mt-2 d-none" id="tutor-draft" role="region" aria-labelledby="tutor-draft-title">
+      <h3 class="h6 fw-bold" id="tutor-draft-title" tabindex="-1">Your question to the lecturer</h3>
+      <div class="small text-muted mb-2 d-none" id="tutor-draft-status" role="status"></div>
+      <div class="alert alert-danger small py-2 d-none" id="tutor-draft-error" role="alert" dir="auto"></div>
+      <div class="d-none" id="tutor-draft-review">
+        <label class="form-label small fw-semibold" for="tutor-draft-body">Question (you can edit it)</label>
+        <textarea id="tutor-draft-body" class="form-control mb-2" rows="4" dir="auto"></textarea>
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="checkbox" id="tutor-draft-anon">
+          <label class="form-check-label small" for="tutor-draft-anon">Post Anonymously to Peers (Lecturer still sees ID)</label>
+        </div>
+        <p class="small text-muted mb-2">Nothing is posted until you press Post question.</p>
+      </div>
+      <div class="alert alert-success small py-2 d-none" id="tutor-draft-done" role="status">Your question was posted to Q&amp;A.</div>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-primary d-none" id="tutor-draft-post">Post question</button>
+        <button type="button" class="btn btn-sm btn-outline-primary d-none" id="tutor-draft-retry">Try again</button>
+        <button type="button" class="btn btn-sm btn-outline-primary d-none" id="tutor-draft-see">See it in Q&amp;A</button>
+        <button type="button" class="btn btn-sm btn-link d-none" id="tutor-draft-plain">Write it yourself in Q&amp;A</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="tutor-draft-cancel">Cancel</button>
+      </div>
+    </div>
+
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
       <span class="small text-muted" id="tutor-remaining"></span>
-      <button type="button" class="btn btn-sm btn-outline-danger ms-auto d-none" id="tutor-delete"><i class="bi bi-trash me-1"></i>Delete chat</button>
+      <div class="d-flex flex-wrap gap-2 ms-auto">
+        <button type="button" class="btn btn-sm btn-outline-primary d-none" id="tutor-ask-lecturer"><i class="bi bi-person-raised-hand me-1"></i>Still confused? Ask the lecturer</button>
+        <button type="button" class="btn btn-sm btn-outline-danger d-none" id="tutor-delete"><i class="bi bi-trash me-1"></i>Delete chat</button>
+      </div>
     </div>
     <div class="small text-muted mt-2">AI can be wrong. This chat is deleted when the lesson closes, and your lecturer gets only an anonymous summary.</div>
   </div>
@@ -38,6 +64,8 @@
   const base = "/api/v1/sessions/{{ session.session_code }}";
   const tutorUrl = `${base}/tutor/`;
   const messagesUrl = `${base}/tutor/messages/`;
+  const draftUrl = `${base}/tutor/draft/`;
+  const approveUrl = `${base}/tutor/draft/approve/`;
   const csrfToken = "{{ csrf_token }}";
   const noticeKey = "smartclass_tutor_notice_dismissed";
   const POLL_MS = 3000;
@@ -56,6 +84,20 @@
   const sendBtn = byId("tutor-send");
   const remainingEl = byId("tutor-remaining");
   const deleteBtn = byId("tutor-delete");
+  const askBtn = byId("tutor-ask-lecturer");
+  const draftPanel = byId("tutor-draft");
+  const draftTitle = byId("tutor-draft-title");
+  const draftStatus = byId("tutor-draft-status");
+  const draftError = byId("tutor-draft-error");
+  const draftReview = byId("tutor-draft-review");
+  const draftBody = byId("tutor-draft-body");
+  const draftAnon = byId("tutor-draft-anon");
+  const draftDone = byId("tutor-draft-done");
+  const draftPost = byId("tutor-draft-post");
+  const draftRetry = byId("tutor-draft-retry");
+  const draftSee = byId("tutor-draft-see");
+  const draftPlain = byId("tutor-draft-plain");
+  const draftCancel = byId("tutor-draft-cancel");
 
   // The student whose chat is shown; empty while the tutor is not allowed.
   let currentStudent = "";
@@ -68,6 +110,10 @@
   // The last question sent and not yet answered: its text and request_id.
   let lastAttempt = null;
   let pendingNodes = [];
+  // The review panel: null while it is closed.
+  let draft = null;
+  // Kept after a network error, so that "Try again" resends the same request.
+  let draftRequestId = null;
 
   function freshState() {
     return { loaded: false, available: false, reason: null, remaining: null, messages: [], sending: false, waiting: false, limitMessage: "", polls: 0, rechecked: false, stale: false };
@@ -108,13 +154,153 @@
     if (qaBtn && window.bootstrap && bootstrap.Tab) bootstrap.Tab.getOrCreateInstance(qaBtn).show();
   }
 
-  // What "Ask the lecturer" does for an uncovered question. Never posts anything.
-  function askLecturer(question) {
+  // The way that always works: the ordinary Q&A form, filled in if it is empty.
+  function openPlainQa(text) {
     goToQa();
     const qaBody = byId("qa-body");
     if (!qaBody) return;
-    if (!qaBody.value.trim()) qaBody.value = question;
+    if (!qaBody.value.trim()) qaBody.value = text;
     qaBody.focus();
+  }
+
+  function lastQuestion() {
+    const asked = state.messages.filter((m) => m.role === "STUDENT");
+    return asked.length ? asked[asked.length - 1].body : "";
+  }
+
+  function renderDraft() {
+    draftPanel.classList.toggle("d-none", !draft);
+    const d = draft || {};
+    const show = (el, visible) => el.classList.toggle("d-none", !visible);
+    const busy = Boolean(d.drafting || d.posting);
+    draftStatus.textContent = d.drafting ? "Writing a draft…" : d.posting ? "Posting…" : "";
+    show(draftStatus, busy);
+    draftError.textContent = d.error || "";
+    show(draftError, d.error);
+    show(draftReview, d.id && !d.done);
+    draftBody.readOnly = busy;
+    draftAnon.disabled = busy;
+    show(draftDone, d.done);
+    show(draftPost, d.id && !d.done && !d.gone);
+    draftPost.disabled = busy;
+    show(draftRetry, d.error && !d.id && !d.drafting);
+    show(draftSee, d.done || d.gone);
+    show(draftPlain, d.error && !d.done);
+    show(draftCancel, draft && !busy);
+    draftCancel.textContent = d.done ? "Close" : "Cancel";
+  }
+
+  function closeDraft() {
+    draft = null;
+    draftRequestId = null;
+    draftBody.value = "";
+    draftAnon.checked = false;
+    renderDraft();
+  }
+
+  async function postJson(url, payload) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
+        body: JSON.stringify(payload),
+      });
+      return { res, data: await res.json() };
+    } catch (e) {
+      return { res: null, data: null };
+    }
+  }
+
+  // Asks the tutor for a draft. Never posts anything.
+  async function askLecturer() {
+    if (!currentStudent || state.sending || state.waiting) return;
+    if (draft && (draft.drafting || draft.posting)) return;
+    if (draft && draft.id && !draft.done && !draft.gone) {
+      draftBody.focus();
+      return;
+    }
+    closeDraftKeepingRequest();
+    const current = { drafting: true };
+    draft = current;
+    renderDraft();
+    updateControls();
+    draftTitle.focus();
+    draftPanel.scrollIntoView({ block: "nearest" });
+    draftRequestId = draftRequestId || newRequestId();
+
+    const { res, data } = await postJson(draftUrl, { request_id: draftRequestId });
+    // The panel was cleared: another student, a closed lesson or a deleted chat.
+    if (draft !== current) return;
+    current.drafting = false;
+    const code = data && data.error_code;
+    if (res && res.ok && data && typeof data.body === "string") {
+      draftRequestId = null;
+      current.id = data.draft_id;
+      draftBody.value = data.body;
+      if (typeof data.remaining_today === "number") state.remaining = data.remaining_today;
+    } else {
+      // A definite refusal ends this attempt; after a network error the id is reused.
+      if (code && code !== "TUTOR_ANSWER_IN_PROGRESS") draftRequestId = null;
+      if (code === "TUTOR_DAILY_LIMIT") {
+        state.limitMessage = data.detail || "You have reached today's message limit.";
+        state.remaining = 0;
+      }
+      current.error = (data && data.detail) || "Could not write a draft. Check your connection and try again.";
+    }
+    renderDraft();
+    updateControls();
+    if (current.id) draftBody.focus();
+    else draftTitle.focus();
+    if (code === "TUTOR_LESSON_CLOSED") load();
+  }
+
+  function closeDraftKeepingRequest() {
+    const requestId = draftRequestId;
+    closeDraft();
+    draftRequestId = requestId;
+  }
+
+  async function postDraft() {
+    const current = draft;
+    if (!current || !current.id || current.posting || current.done) return;
+    const text = draftBody.value.trim();
+    if (!text) {
+      current.error = "Please write a question.";
+      renderDraft();
+      draftBody.focus();
+      return;
+    }
+    current.posting = true;
+    current.error = "";
+    renderDraft();
+    updateControls();
+
+    const { res, data } = await postJson(approveUrl, {
+      draft_id: current.id,
+      body: text,
+      is_anonymous_to_peers: draftAnon.checked,
+      // The same name the Q&A form sends.
+      student_name: getActiveIdentity().sname,
+    });
+    if (draft !== current) return;
+    current.posting = false;
+    const code = data && data.error_code;
+    if (res && res.ok) {
+      current.done = true;
+    } else {
+      current.gone = code === "TUTOR_DRAFT_NOT_AVAILABLE";
+      current.error = (data && data.detail)
+        || "Could not post. Check your connection and try again; it will not be posted twice.";
+    }
+    renderDraft();
+    updateControls();
+    if (current.done) {
+      draftSee.focus();
+      refreshStudent();
+    } else {
+      draftBody.focus();
+      if (code === "TUTOR_LESSON_CLOSED") load();
+    }
   }
 
   function bubble(role, text) {
@@ -137,7 +323,7 @@
     return el;
   }
 
-  function messageNode(message, question) {
+  function messageNode(message) {
     const el = bubble(message.role, message.body);
     if (message.role === "STUDENT") return el;
     const refs = message.references || [];
@@ -159,8 +345,8 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-sm btn-outline-primary mt-2";
-      btn.textContent = "Ask the lecturer in Q&A";
-      btn.addEventListener("click", () => askLecturer(question));
+      btn.textContent = "Ask the lecturer";
+      btn.addEventListener("click", askLecturer);
       el.appendChild(btn);
     }
     return el;
@@ -174,15 +360,13 @@
   // Appends only what changed, so screen readers do not hear the whole chat again.
   function renderMessages() {
     removePending();
-    let question = "";
     let changed = false;
     state.messages.forEach((message, i) => {
-      if (message.role === "STUDENT") question = message.body;
       const signature = JSON.stringify([message.role, message.body, message.kind, message.references || []]);
       const existing = log.children[i];
       if (existing && existing.dataset.signature === signature) return;
       while (log.children[i]) log.children[i].remove();
-      const el = messageNode(message, question);
+      const el = messageNode(message);
       el.dataset.signature = signature;
       log.appendChild(el);
       changed = true;
@@ -192,7 +376,8 @@
   }
 
   function updateControls() {
-    const busy = state.sending || state.waiting;
+    const drafting = Boolean(draft && (draft.drafting || draft.posting));
+    const busy = state.sending || state.waiting || drafting;
     const limitReached = Boolean(state.limitMessage) || state.remaining === 0;
     form.classList.toggle("d-none", !(state.loaded && state.available));
     input.readOnly = busy;
@@ -200,6 +385,9 @@
     sendBtn.disabled = busy || limitReached;
     deleteBtn.disabled = busy;
     deleteBtn.classList.toggle("d-none", !state.messages.length);
+    const answered = state.messages.some((m) => m.role === "TUTOR");
+    askBtn.classList.toggle("d-none", !(answered && state.reason !== "LESSON_CLOSED"));
+    askBtn.disabled = busy;
     remainingEl.textContent = state.remaining === null ? ""
       : `${state.remaining} ${state.remaining === 1 ? "message" : "messages"} left today`;
     if (limitReached) {
@@ -230,6 +418,7 @@
     stopPolling();
     state = freshState();
     lastAttempt = null;
+    closeDraft();
     removePending();
     log.replaceChildren();
     input.value = "";
@@ -251,7 +440,7 @@
   }
 
   async function load() {
-    if (!currentStudent || state.sending) return;
+    if (!currentStudent || state.sending || (draft && draft.drafting)) return;
     const requested = generation;
     const seq = ++loadSeq;
     const stale = () => requested !== generation || seq !== loadSeq;
@@ -265,7 +454,7 @@
     } catch (e) {
       data = null;
     }
-    if (stale() || state.sending) return;
+    if (stale() || state.sending || (draft && draft.drafting)) return;
     if (!res || !res.ok || !data) {
       state.loaded = false;
       state.stale = true;
@@ -287,6 +476,8 @@
     if (state.remaining > 0) state.limitMessage = "";
     state.messages = state.reason === "LESSON_CLOSED" ? [] : (data.messages || []);
     state.waiting = Boolean(data.answer_in_progress);
+    // The lesson closed or the chat is gone, so there is nothing to approve.
+    if (state.reason === "LESSON_CLOSED" || (!state.messages.length && !(draft && draft.done))) closeDraft();
     if (!state.waiting) {
       state.polls = 0;
       showStatus("");
@@ -412,6 +603,7 @@
       loadSeq += 1;
       state.messages = [];
       lastAttempt = null;
+      closeDraft();
       showError("");
       render();
       return;
@@ -426,6 +618,17 @@
   });
 
   byId("tutor-go-qa").addEventListener("click", goToQa);
+
+  askBtn.addEventListener("click", askLecturer);
+  draftRetry.addEventListener("click", askLecturer);
+  draftPost.addEventListener("click", postDraft);
+  draftSee.addEventListener("click", goToQa);
+  draftPlain.addEventListener("click", () => openPlainQa((draft && draft.id && draftBody.value.trim()) || lastQuestion()));
+  draftCancel.addEventListener("click", () => {
+    closeDraft();
+    updateControls();
+    if (!askBtn.classList.contains("d-none")) askBtn.focus();
+  });
 
   tabBtn.addEventListener("shown.bs.tab", () => {
     if ((!state.loaded || state.stale) && !state.waiting) load();

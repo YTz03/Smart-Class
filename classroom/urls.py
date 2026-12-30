@@ -268,4 +268,14 @@ urlpatterns = [
         tutor_views.tutor_message_view,
         name="api_tutor_messages",
     ),
+    path(
+        "api/v1/sessions/<str:code>/tutor/draft/",
+        tutor_views.tutor_draft_view,
+        name="api_tutor_draft",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/tutor/draft/approve/",
+        tutor_views.tutor_draft_approve_view,
+        name="api_tutor_draft_approve",
+    ),
 ]

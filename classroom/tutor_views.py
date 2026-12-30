@@ -127,6 +127,20 @@ def tutor_chat_view(request, code: str):
         return _handle_api_error(exc, request)
 
 
+def _tutor_request_data(request) -> dict:
+    data = _json_body(request)
+    if not isinstance(data, dict):
+        raise ValidationProblemError("The request body must be a JSON object.")
+    return data
+
+
+def _uuid_field(data: dict, name: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(data.get(name, "")))
+    except ValueError as exc:
+        raise ValidationProblemError(f"{name} must be a UUID.") from exc
+
+
 @never_cache
 @require_POST
 def tutor_message_view(request, code: str):
@@ -134,13 +148,8 @@ def tutor_message_view(request, code: str):
     try:
         session = _get_session_or_404(code)
         student_id = _tutor_student_id(request, session)
-        data = _json_body(request)
-        if not isinstance(data, dict):
-            raise ValidationProblemError("The request body must be a JSON object.")
-        try:
-            request_id = uuid.UUID(str(data.get("request_id", "")))
-        except ValueError as exc:
-            raise ValidationProblemError("request_id must be a UUID.") from exc
+        data = _tutor_request_data(request)
+        request_id = _uuid_field(data, "request_id")
         key = _get_tutor_key(request)
         if not key:
             key = new_key = secrets.token_urlsafe(32)
@@ -155,3 +164,46 @@ def tutor_message_view(request, code: str):
     if new_key:
         _set_tutor_key_cookie(response, new_key)
     return response
+
+
+@never_cache
+@require_POST
+def tutor_draft_view(request, code: str):
+    try:
+        session = _get_session_or_404(code)
+        student_id = _tutor_student_id(request, session)
+        request_id = _uuid_field(_tutor_request_data(request), "request_id")
+        # Without a key there is no chat, so no new key is made here.
+        draft = TutorService.draft(session, student_id, _get_tutor_key(request), request_id)
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+    return JsonResponse(
+        {
+            "draft_id": str(draft.draft_id),
+            "body": draft.body,
+            "remaining_today": draft.remaining_today,
+        },
+        status=201,
+    )
+
+
+@never_cache
+@require_POST
+def tutor_draft_approve_view(request, code: str):
+    try:
+        session = _get_session_or_404(code)
+        student_id = _tutor_student_id(request, session)
+        data = _tutor_request_data(request)
+        comment = TutorService.approve_draft(
+            session,
+            student_id,
+            _get_tutor_key(request),
+            _uuid_field(data, "draft_id"),
+            # The name and the anonymous choice follow the Q&A endpoint.
+            student_name=data.get("student_name", ""),
+            body=data.get("body"),
+            is_anonymous_to_peers=bool(data.get("is_anonymous_to_peers", False)),
+        )
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+    return JsonResponse({"id": comment.id}, status=201)

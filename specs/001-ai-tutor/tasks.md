@@ -118,13 +118,13 @@ names that slide
 
 ### Implementation for User Story 3
 
-- [ ] T036 [US3] Add drafting and approval to `classroom/services/tutor.py`: a draft counts as one message, works once, and is posted through the existing `ClassroomInteractionService`. Follow `data-model.md` for `TutorConversation.draft_id`
-- [ ] T037 [US3] Add `POST tutor/draft/` and `POST tutor/draft/approve/` from `contracts/http-api.md` to `classroom/tutor_views.py` and `classroom/urls.py` (after T036)
-- [ ] T038 [US3] Add "Ask the lecturer" to `classroom/templates/classroom/_student_tutor.html`: editable draft, approve, cancel, the option to be anonymous to classmates, and the note that the lecturer sees who asked; when an answer is not covered, offer it instead of the plain Q&A link (after T037)
+- [X] T036 [US3] Add drafting and approval to `classroom/services/tutor.py`: a draft counts as one message, works once, and is posted through the existing `ClassroomInteractionService`. Follow `data-model.md` for `TutorConversation.draft_id`
+- [X] T037 [US3] Add `POST tutor/draft/` and `POST tutor/draft/approve/` from `contracts/http-api.md` to `classroom/tutor_views.py` and `classroom/urls.py` (after T036)
+- [X] T038 [US3] Add "Ask the lecturer" to `classroom/templates/classroom/_student_tutor.html`: editable draft, approve, cancel, the option to be anonymous to classmates, and the note that the lecturer sees who asked; when an answer is not covered, offer it instead of the plain Q&A link (after T037)
 
 ### Tests for User Story 3
 
-- [ ] T039 [US3] Test FR-009, FR-016 to FR-018 and SC-007 in `classroom/test_tutor_drafts.py`: nothing posted before approval, exact edited text, posted once with a double tap, replaced draft, anonymity, closed lesson, and AI failure
+- [X] T039 [US3] Test FR-009, FR-016 to FR-018 and SC-007 in `classroom/test_tutor_drafts.py`: nothing posted before approval, exact edited text, posted once with a double tap, replaced draft, anonymity, closed lesson, and AI failure
 
 **Checkpoint**: The tutor connects students to the lecturer
 

@@ -27,7 +27,8 @@ answer in the student's language; write plain text; say when the materials do no
 ## Question draft
 
 **Sent**: rules and the recent chat. **Accepted**: `question`, 1 to 1,000 characters. It is shown to the
-student for editing and is never posted automatically.
+student for editing and is never posted automatically. An unusable reply is asked for once more, then an
+error is shown.
 
 ## Confusion summary
 
