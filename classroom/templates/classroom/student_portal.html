@@ -53,6 +53,8 @@
 
 <div id="stu-access-banner" class="alert alert-secondary d-none mb-3" role="status"></div>
 
+{% include "classroom/_student_lesson_materials.html" %}
+
 <ul class="nav nav-pills sc-nav-pills mb-4" id="stu-nav-tabs" role="tablist">
   <li class="nav-item" id="nav-item-checkin"><button id="btn-tab-checkin" class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-checkin"><i class="bi bi-qr-code me-1"></i>Check-In</button></li>
   <li class="nav-item sc-gated-tab d-none" id="nav-item-qa"><button id="btn-tab-qa" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-qa"><i class="bi bi-chat-left-text me-1"></i>Q&amp;A</button></li>
@@ -275,6 +277,7 @@ document.getElementById("change-id-btn").addEventListener("click", async () => {
   const prevSid = activeStudentId;
   const prevName = activeStudentName;
   saveIdentityLocally("", "");
+  window.lessonMaterials.setAccess(false, "");
   await identifyStudent("", "");
   renderIdentityMode(false, prevSid, prevName);
   identityMsgEl.classList.add("d-none");
@@ -410,6 +413,8 @@ async function refreshStudent() {
     }
   }
   if (navCheckin) navCheckin.classList.toggle("d-none", !isLive);
+
+  window.lessonMaterials.setAccess(Boolean(access.allowed), activeStudentId);
 
   if (access.allowed) {
     if (navQa) navQa.classList.remove("d-none");

@@ -1,0 +1,152 @@
+<!-- Lesson Materials -->
+<div class="card p-4 mb-4" id="lesson-materials-card">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+    <div>
+      <div class="small text-muted fw-semibold text-uppercase" style="letter-spacing: 0.04em;">Course Files</div>
+      <h2 class="h5 fw-bold mb-0">Lesson Materials</h2>
+    </div>
+    <span class="sc-pill sc-pill-neutral"><i class="bi bi-paperclip me-1"></i>PDF / PowerPoint</span>
+  </div>
+  <p class="small text-muted mb-2">Up to 5 files per lesson, 20 MB each.</p>
+  <div class="alert alert-warning small py-2 px-3 mb-2" id="lesson-materials-warning">
+    <i class="bi bi-exclamation-triangle me-1"></i>Students can download this file exactly as you upload it, including any speaker notes. Please upload a version suitable for students.
+  </div>
+  <form id="lesson-materials-form" class="row g-2 mb-2">
+    <div class="col-sm-8">
+      <input type="file" id="lesson-materials-file" accept=".pdf,.pptx" class="form-control form-control-sm" aria-describedby="lesson-materials-warning" required>
+    </div>
+    <div class="col-sm-4 d-grid">
+      <button type="submit" id="lesson-materials-btn" class="btn btn-sm btn-primary">
+        <i class="bi bi-upload me-1"></i>Upload File
+      </button>
+    </div>
+  </form>
+  <div id="lesson-materials-msg" class="small text-danger fw-semibold mb-2" role="alert"></div>
+  <div id="lesson-materials-list" class="vstack gap-2"></div>
+</div>
+<script>
+(function () {
+  const listUrl = "{% url 'api_lesson_materials' session.session_code %}";
+  const csrfToken = "{{ csrf_token }}";
+  const form = document.getElementById("lesson-materials-form");
+  const input = document.getElementById("lesson-materials-file");
+  const button = document.getElementById("lesson-materials-btn");
+  const msg = document.getElementById("lesson-materials-msg");
+  const list = document.getElementById("lesson-materials-list");
+  const buttonNodes = Array.from(button.childNodes);
+  let latestLoad = 0;
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function formatSize(bytes) {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
+  async function errorText(res) {
+    try {
+      const data = await res.json();
+      if (data && data.detail) return data.detail;
+    } catch (e) {}
+    return `The request failed (HTTP ${res.status}). Reload the page and try again.`;
+  }
+
+  function renderItem(material) {
+    const row = el("div", "border rounded-3 p-2 d-flex justify-content-between align-items-center flex-wrap gap-2");
+    const info = el("div", "small text-break");
+    const name = el("div", "fw-semibold", material.name);
+    name.dir = "auto";
+    const unit = material.name.toLowerCase().endsWith(".pptx") ? "slide" : "page";
+    const count = `${material.page_count} ${unit}${material.page_count === 1 ? "" : "s"}`;
+    info.append(name, el("div", "text-muted", `${formatSize(material.size)} · ${count}`));
+    if (material.pages_without_text.length) {
+      info.appendChild(el("div", "text-warning-emphasis", `No readable text on: ${material.pages_without_text.join(", ")}`));
+    }
+
+    const actions = el("div", "d-flex gap-2");
+    const download = el("a", "btn btn-sm btn-outline-secondary");
+    download.href = material.download_url;
+    download.append(el("i", "bi bi-download me-1"), "Download");
+    const remove = el("button", "btn btn-sm btn-outline-danger");
+    remove.type = "button";
+    remove.append(el("i", "bi bi-trash me-1"), "Remove");
+    remove.addEventListener("click", () => removeMaterial(material, remove));
+    actions.append(download, remove);
+    row.append(info, actions);
+    return row;
+  }
+
+  async function load() {
+    const ticket = ++latestLoad;
+    try {
+      const res = await fetch(listUrl);
+      if (!res.ok) throw new Error(await errorText(res));
+      const data = await res.json();
+      if (ticket !== latestLoad) return;
+      if (data.materials.length) {
+        list.replaceChildren(...data.materials.map(renderItem));
+      } else {
+        list.replaceChildren(el("p", "small text-muted mb-0", "No files yet."));
+      }
+    } catch (e) {
+      msg.textContent = `Could not load the files. ${e.message}`;
+    }
+  }
+
+  async function removeMaterial(material, removeButton) {
+    if (!window.confirm(`Remove "${material.name}"? Students will no longer be able to download it.`)) return;
+    removeButton.disabled = true;
+    msg.textContent = "";
+    try {
+      const res = await fetch(`${listUrl}${material.id}/`, {
+        method: "DELETE",
+        headers: { "X-CSRFToken": csrfToken },
+      });
+      if (!res.ok) msg.textContent = await errorText(res);
+    } catch (e) {
+      msg.textContent = "Network error. The file was not removed.";
+    }
+    removeButton.disabled = false;
+    await load();
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!input.files.length || button.disabled) return;
+    const body = new FormData();
+    body.append("file", input.files[0]);
+    msg.textContent = "";
+    button.disabled = true;
+    input.disabled = true;
+    const spinner = el("span", "spinner-border spinner-border-sm me-1");
+    spinner.setAttribute("aria-hidden", "true");
+    button.replaceChildren(spinner, "Reading file…");
+    try {
+      const res = await fetch(listUrl, {
+        method: "POST",
+        headers: { "X-CSRFToken": csrfToken },
+        body,
+      });
+      if (res.ok) {
+        form.reset();
+        await load();
+      } else {
+        msg.textContent = await errorText(res);
+      }
+    } catch (e) {
+      msg.textContent = "Network error. The file was not uploaded.";
+    } finally {
+      button.disabled = false;
+      input.disabled = false;
+      button.replaceChildren(...buttonNodes);
+    }
+  });
+
+  load();
+})();
+</script>

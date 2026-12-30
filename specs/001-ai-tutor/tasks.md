@@ -67,15 +67,15 @@ replies in [contracts/ai-output.md](contracts/ai-output.md).
 
 ### Implementation for User Story 1
 
-- [ ] T018 [US1] Create `LessonMaterialService` in `classroom/services/lesson_materials.py`: check, store, list and remove files, with the lesson locked while limits are checked. Follow `data-model.md` for `LessonMaterial.data`, `LessonMaterial.pages`, `LessonMaterial.page_count` and `LessonMaterial.text_length`, and its limits per lesson
-- [ ] T019 [US1] Create `classroom/tutor_views.py` with the four `materials/` endpoints from `contracts/http-api.md` and add their routes to `classroom/urls.py` (after T018)
-- [ ] T020 [P] [US1] Create `classroom/templates/classroom/_lecturer_lesson_materials.html` with upload, list, remove, pages without text, and the always-visible download warning, and include it in `classroom/templates/classroom/lecturer_session.html` (after T019)
-- [ ] T021 [P] [US1] Create `classroom/templates/classroom/_student_lesson_materials.html` with download links, available during and after the lesson, and include it in `classroom/templates/classroom/student_portal.html` (after T019)
-- [ ] T022 [US1] Export the new services in `classroom/services/__init__.py` and add a sample lesson file to `classroom/management/commands/seed_demo.py`
+- [X] T018 [US1] Create `LessonMaterialService` in `classroom/services/lesson_materials.py`: check, store, list and remove files, with the lesson locked while limits are checked. Follow `data-model.md` for `LessonMaterial.data`, `LessonMaterial.pages`, `LessonMaterial.page_count` and `LessonMaterial.text_length`, and its limits per lesson
+- [X] T019 [US1] Create `classroom/tutor_views.py` with the four `materials/` endpoints from `contracts/http-api.md` and add their routes to `classroom/urls.py` (after T018)
+- [X] T020 [P] [US1] Create `classroom/templates/classroom/_lecturer_lesson_materials.html` with upload, list, remove, pages without text, and the always-visible download warning, and include it in `classroom/templates/classroom/lecturer_session.html` (after T019)
+- [X] T021 [P] [US1] Create `classroom/templates/classroom/_student_lesson_materials.html` with download links, available during and after the lesson, and include it in `classroom/templates/classroom/student_portal.html` (after T019)
+- [X] T022 [US1] Export the new services in `classroom/services/__init__.py` and add a sample lesson file to `classroom/management/commands/seed_demo.py`
 
 ### Tests for User Story 1
 
-- [ ] T023 [US1] Test FR-001 to FR-005 in `classroom/test_lesson_materials.py`: types, size, file and text limits, two uploads at once, scans, another lecturer, a student without access, exact download, and the warning on the page
+- [X] T023 [US1] Test FR-001 to FR-005 in `classroom/test_lesson_materials.py`: types, size, file and text limits, two uploads at once, scans, another lecturer, a student without access, exact download, and the warning on the page
 
 **Checkpoint**: Lesson files work without the tutor
 

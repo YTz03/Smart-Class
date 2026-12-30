@@ -1,6 +1,6 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
-from classroom import views
+from classroom import tutor_views, views
 
 urlpatterns = [
     # Health & Home
@@ -240,5 +240,21 @@ urlpatterns = [
         "api/v1/homework/<int:hw_id>/delete-submission/",
         views.api_delete_homework_submission,
         name="api_delete_homework_submission",
+    ),
+    # Lesson materials (AI tutor)
+    path(
+        "api/v1/sessions/<str:code>/materials/",
+        tutor_views.lesson_materials_view,
+        name="api_lesson_materials",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/materials/<int:material_id>/",
+        tutor_views.lesson_material_view,
+        name="api_lesson_material",
+    ),
+    path(
+        "api/v1/sessions/<str:code>/materials/<int:material_id>/download/",
+        tutor_views.lesson_material_download_view,
+        name="api_lesson_material_download",
     ),
 ]

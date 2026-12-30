@@ -31,6 +31,7 @@ from .gemini_client import GeminiClient
 from .github_repo import GitHubRepoService
 from .homework_docs import HomeworkDocService
 from .interactions import ClassroomInteractionService
+from .lesson_materials import LessonMaterialService
 from .photo_headcount import PhotoHeadcountService
 from .roster import RosterService
 from .validators import StudentIdentityValidator
@@ -53,6 +54,7 @@ __all__ = [
     "GitHubRepoError",
     "GitHubRepoService",
     "HomeworkDocService",
+    "LessonMaterialService",
     "NotFoundProblemError",
     "PageText",
     "PhotoHeadcountService",

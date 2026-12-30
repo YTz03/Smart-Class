@@ -1,5 +1,9 @@
+import io
+
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
+from pptx import Presentation
 
 from classroom.models import (
     Comment,
@@ -10,7 +14,7 @@ from classroom.models import (
     HomeworkSubmission,
     LectureSession,
 )
-from classroom.services import ClassroomInteractionService
+from classroom.services import ClassroomInteractionService, LessonMaterialService
 
 DANA_ID = "318920105"
 NOAM_ID = "318920113"
@@ -22,6 +26,57 @@ MAYA_ID = "318920139"
 OLD_DEMO_IDS = ["318920100", "318920200", "318920300", "318920400"]
 
 QUESTION_BODY = "Why use ONNX Runtime instead of PyTorch inside Cloud Run?"
+
+SAMPLE_FILE_NAME = "oop-basics.pptx"
+SAMPLE_SLIDES = [
+    (
+        "Encapsulation",
+        [
+            "An object keeps its data together with the methods that work on that data.",
+            "Other code uses the public methods and does not change the fields directly.",
+            "Example: BankAccount.withdraw() can refuse an amount larger than the balance.",
+            "Benefit: the internal representation can change without breaking callers.",
+        ],
+    ),
+    (
+        "Inheritance",
+        [
+            "A subclass reuses and extends the behaviour of a superclass.",
+            "It models an is-a relationship: a SavingsAccount is an Account.",
+            "A subclass may override a method, but should still honour its contract.",
+            "Deep hierarchies are hard to change, because subclasses depend on the parent.",
+        ],
+    ),
+    (
+        "Polymorphism",
+        [
+            "The same call can run different code, depending on the object's actual class.",
+            "Example: shape.area() works for both Circle and Rectangle.",
+            "Callers depend on the common interface, not on the concrete classes.",
+            "A new shape can be added without changing the code that sums the areas.",
+        ],
+    ),
+    (
+        "Composition",
+        [
+            "An object is built from other objects and delegates work to them.",
+            "It models a has-a relationship: a Car has an Engine.",
+            "Parts can be replaced, even while the program runs, for example in tests.",
+            "Common advice: prefer composition over inheritance when reuse is the only goal.",
+        ],
+    ),
+]
+
+
+def _sample_pptx() -> bytes:
+    presentation = Presentation()
+    for title, bullets in SAMPLE_SLIDES:
+        slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+        slide.shapes.title.text = title
+        slide.placeholders[1].text = "\n".join(bullets)
+    buffer = io.BytesIO()
+    presentation.save(buffer)
+    return buffer.getvalue()
 
 
 class Command(BaseCommand):
@@ -83,6 +138,11 @@ class Command(BaseCommand):
                 author_id=str(lecturer.id),
                 author_name="Lecturer",
                 body="ONNX Runtime removes ~2 GB of PyTorch overhead while running CPU inference in ~50 ms.",
+            )
+
+        if not session.materials.exists():
+            LessonMaterialService.add(
+                session, ContentFile(_sample_pptx(), name=SAMPLE_FILE_NAME)
             )
 
         if not session.polls.exists():

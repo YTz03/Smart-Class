@@ -1,0 +1,77 @@
+<div class="card p-3 mb-3 d-none" id="stu-materials-card">
+  <h2 class="h6 fw-bold mb-2"><i class="bi bi-folder2-open me-1 text-primary"></i>Lesson files</h2>
+  <div id="stu-materials-list" class="vstack gap-2"></div>
+</div>
+<script>
+(function () {
+  const listUrl = "{% url 'api_lesson_materials' session.session_code %}?portal=student";
+  const card = document.getElementById("stu-materials-card");
+  const list = document.getElementById("stu-materials-list");
+  // The student whose list is shown; empty while there is no access.
+  let currentStudent = "";
+  let generation = 0;
+  let lastSignature = "";
+
+  function formatSize(bytes) {
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
+  function clear() {
+    lastSignature = "";
+    list.replaceChildren();
+    card.classList.add("d-none");
+  }
+
+  function renderItem(material) {
+    const link = document.createElement("a");
+    link.className = "border rounded-3 p-2 d-flex justify-content-between align-items-center gap-2 text-decoration-none";
+    link.href = material.download_url;
+    const name = document.createElement("span");
+    name.className = "small fw-semibold text-break";
+    name.dir = "auto";
+    name.textContent = material.name;
+    const meta = document.createElement("span");
+    meta.className = "small text-muted text-nowrap";
+    const icon = document.createElement("i");
+    icon.className = "bi bi-download ms-2";
+    meta.append(formatSize(material.size), icon);
+    link.append(name, meta);
+    return link;
+  }
+
+  async function load() {
+    const requested = generation;
+    try {
+      const res = await fetch(listUrl);
+      if (requested !== generation) return;
+      if (res.status === 403) return clear();
+      if (!res.ok) return;
+      const data = await res.json();
+      if (requested !== generation) return;
+      const signature = JSON.stringify(data.materials);
+      if (signature === lastSignature) return;
+      lastSignature = signature;
+      list.replaceChildren(...data.materials.map(renderItem));
+      card.classList.toggle("d-none", !data.materials.length);
+    } catch (e) {
+      // Offline for a moment: keep what is shown and try again later.
+    }
+  }
+
+  window.lessonMaterials = {
+    setAccess(allowed, studentId) {
+      const student = allowed ? String(studentId || "") : "";
+      if (student === currentStudent) return;
+      currentStudent = student;
+      generation += 1;
+      clear();
+      if (student) load();
+    },
+  };
+
+  setInterval(() => {
+    if (currentStudent) load();
+  }, 30000);
+})();
+</script>
