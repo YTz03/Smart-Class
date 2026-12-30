@@ -35,16 +35,19 @@ All paths start with `/api/v1/sessions/<code>/`. Errors use the existing RFC 945
 `GET tutor/` returns:
 
 ```json
-{"available": true, "reason": null, "remaining_today": 27,
+{"available": true, "reason": null, "remaining_today": 27, "answer_in_progress": false,
  "messages": [{"role": "TUTOR", "body": "...", "kind": "LESSON",
                "references": [{"material_id": 7, "file": "week5.pptx", "label": "Slide 12"}]}]}
 ```
 
-`reason` is `LESSON_CLOSED` or `NO_MATERIALS` when `available` is false.
+`reason` is `LESSON_CLOSED` or `NO_MATERIALS` when `available` is false. `answer_in_progress` is true
+while a message is being answered. A student's own message has `kind` null and no references.
+`DELETE` returns `204`.
 
 `POST tutor/messages/` takes `{"request_id": "<uuid>", "body": "..."}` and returns `201` with the
 tutor's message and `remaining_today`. Sending a finished `request_id` again returns the saved answer
-with `200` and does not count again.
+with `200` and does not count again. The message fields and `remaining_today` are at the top level.
+A chat deleted while its answer was being prepared gives `409 CONFLICT`.
 
 `POST tutor/draft/` takes `{"request_id": "<uuid>"}` and returns `{"draft_id": "<uuid>", "body": "...",
 "remaining_today": 26}`. It needs at least one message in the chat and counts as one message.

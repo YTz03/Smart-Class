@@ -90,21 +90,21 @@ names that slide
 
 ### Implementation for User Story 2
 
-- [ ] T024 [US2] Add the browser key cookie to `classroom/views.py`: create it when needed, and delete it when the student clears or changes identity. Follow `data-model.md` for `TutorConversation.browser_key_hash`
-- [ ] T025 [US2] Create `TutorService` in `classroom/services/tutor.py` with chat loading and deletion, and with reserving and returning daily messages, including one left by an unfinished request. Follow `data-model.md` for `TutorDailyUsage.day` and `TutorDailyUsage.count`
-- [ ] T026 [US2] Add answering to `TutorService` in `classroom/services/tutor.py`: the prompt from `contracts/ai-output.md` without names or IDs, checked references, one retry, two short transactions around the AI call, one answer at a time, and the limit on parallel answers. Follow `data-model.md` for `TutorMessage.body`, `TutorMessage.request_id`, `TutorMessage.kind`, `TutorMessage.references`, `TutorConversation.pending_request_id` and `TutorConversation.pending_since` (after T025)
-- [ ] T027 [US2] Create `LessonClosingService` in `classroom/services/lesson_closing.py` with opening and closing that delete all chats of the lesson in the same transaction, and use it in `toggle_session_status_view` in `classroom/views.py`
-- [ ] T028 [US2] Add `GET` and `DELETE tutor/` and `POST tutor/messages/` from `contracts/http-api.md` to `classroom/tutor_views.py` and `classroom/urls.py` (after T024 and T026)
-- [ ] T029 [US2] Add only `tutor_available` to the live state in `classroom/views.py`
+- [X] T024 [US2] Add the browser key cookie to `classroom/views.py`: create it when needed, and delete it when the student clears or changes identity. Follow `data-model.md` for `TutorConversation.browser_key_hash`
+- [X] T025 [US2] Create `TutorService` in `classroom/services/tutor.py` with chat loading and deletion, and with reserving and returning daily messages, including one left by an unfinished request. Follow `data-model.md` for `TutorDailyUsage.day` and `TutorDailyUsage.count`
+- [X] T026 [US2] Add answering to `TutorService` in `classroom/services/tutor.py`: the prompt from `contracts/ai-output.md` without names or IDs, checked references, one retry, two short transactions around the AI call, one answer at a time, and the limit on parallel answers. Follow `data-model.md` for `TutorMessage.body`, `TutorMessage.request_id`, `TutorMessage.kind`, `TutorMessage.references`, `TutorConversation.pending_request_id` and `TutorConversation.pending_since` (after T025)
+- [X] T027 [US2] Create `LessonClosingService` in `classroom/services/lesson_closing.py` with opening and closing that delete all chats of the lesson in the same transaction, and use it in `toggle_session_status_view` in `classroom/views.py`
+- [X] T028 [US2] Add `GET` and `DELETE tutor/` and `POST tutor/messages/` from `contracts/http-api.md` to `classroom/tutor_views.py` and `classroom/urls.py` (after T024 and T026)
+- [X] T029 [US2] Add only `tutor_available` to the live state in `classroom/views.py`
 - [ ] T030 [US2] Create `classroom/templates/classroom/_student_tutor.html` with the first-use notice, chat, AI label, references, remaining messages, delete, errors that keep the typed text, a link to the normal Q&A when an answer is not covered, and automatic text direction; show replies as plain text (after T028)
 - [ ] T031 [US2] Add the "AI Tutor" tab to `classroom/templates/classroom/student_portal.html`, visible only while the lesson is open, cleared when it closes, and with a message that explains why it is unavailable; add an "AI Tutor" button for open lessons to `classroom/templates/classroom/student_course_detail.html` (after T029 and T030)
 
 ### Tests for User Story 2
 
-- [ ] T032 [US2] Test answering in `classroom/test_ai_tutor.py` (FR-006 to FR-013, FR-021, FR-025): access, open lesson only, no files, all files sent, earlier messages, false references removed, not covered with the Q&A link, "thanks" treated as conversation, files changed during a chat, language rule, AI label, no name or ID in any AI request, and hidden instructions
-- [ ] T033 [US2] Test limits and failures in `classroom/test_ai_tutor.py` (FR-014, FR-015): empty and too long messages, the limit with messages sent together, a failure not counted, a message returned after an unfinished request, a repeated request, busy, and time limit (after T032)
-- [ ] T034 [US2] Test privacy and closing in `classroom/test_ai_tutor.py` (FR-022 to FR-024, FR-026, SC-009): another browser, identity change, notice, deletion, chats gone at closing, an answer that arrives after closing, and an empty chat after reopening (after T033)
-- [ ] T035 [US2] Add an optional live Gemini test to `classroom/test_ai_tutor.py` with one covered and one uncovered question, and record in `specs/001-ai-tutor/research.md` whether the 12-second limit is accepted (after T034)
+- [X] T032 [US2] Test answering in `classroom/test_ai_tutor.py` (FR-006 to FR-013, FR-021, FR-025): access, open lesson only, no files, all files sent, earlier messages, false references removed, not covered with the Q&A link, "thanks" treated as conversation, files changed during a chat, language rule, AI label, no name or ID in any AI request, and hidden instructions
+- [X] T033 [US2] Test limits and failures in `classroom/test_ai_tutor.py` (FR-014, FR-015): empty and too long messages, the limit with messages sent together, a failure not counted, a message returned after an unfinished request, a repeated request, busy, and time limit (after T032)
+- [X] T034 [US2] Test privacy and closing in `classroom/test_ai_tutor.py` (FR-022 to FR-024, FR-026, SC-009): another browser, identity change, notice, deletion, chats gone at closing, an answer that arrives after closing, and an empty chat after reopening (after T033)
+- [X] T035 [US2] Add an optional live Gemini test to `classroom/test_ai_tutor.py` with one covered and one uncovered question, and record in `specs/001-ai-tutor/research.md` whether the 12-second limit is accepted (after T034)
 
 **Checkpoint**: First complete version. Try it with real course slides before continuing
 

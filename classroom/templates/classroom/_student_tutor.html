@@ -1,0 +1,455 @@
+<div class="tab-pane fade" id="tab-tutor">
+  <div class="card p-3 p-md-4">
+    <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+      <h2 class="h5 fw-bold mb-0"><i class="bi bi-stars me-1 text-primary"></i>AI Tutor</h2>
+      <span class="sc-pill sc-pill-indigo">AI-generated</span>
+    </div>
+    <p class="small text-muted mb-3">Ask anything about this lesson's files. You can ask for a simpler explanation or an example.</p>
+
+    <div class="alert alert-info alert-dismissible small d-none" id="tutor-notice" role="note">
+      Answers are written by AI and may be wrong, so check the slide. This chat is deleted when the lesson closes, and your lecturer gets only an anonymous summary of unclear topics.
+      <button type="button" class="btn-close" id="tutor-notice-close" aria-label="Dismiss notice"></button>
+    </div>
+
+    <div class="alert alert-secondary d-none" id="tutor-unavailable" role="status">
+      <div id="tutor-unavailable-text"></div>
+      <button type="button" class="btn btn-sm btn-outline-primary mt-2" id="tutor-go-qa"><i class="bi bi-chat-left-text me-1"></i>Go to Q&amp;A</button>
+    </div>
+
+    <div id="tutor-log" class="d-flex flex-column gap-2 overflow-auto mb-2" role="log" aria-live="polite" aria-label="Chat with the AI tutor" tabindex="0" style="max-height: 55vh;"></div>
+
+    <div class="small text-muted mb-2 d-none" id="tutor-status" role="status"></div>
+    <div class="alert alert-danger small py-2 d-none" id="tutor-error" role="alert" dir="auto"></div>
+
+    <form id="tutor-form" class="d-none" novalidate>
+      <label class="visually-hidden" for="tutor-input">Your question to the AI tutor</label>
+      <textarea id="tutor-input" class="form-control mb-2" rows="2" maxlength="2000" dir="auto" placeholder="Type your question..."></textarea>
+      <button type="submit" class="btn btn-primary" id="tutor-send"><i class="bi bi-send me-1"></i>Send</button>
+    </form>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2">
+      <span class="small text-muted" id="tutor-remaining"></span>
+      <button type="button" class="btn btn-sm btn-outline-danger ms-auto d-none" id="tutor-delete"><i class="bi bi-trash me-1"></i>Delete chat</button>
+    </div>
+    <div class="small text-muted mt-2">AI can be wrong. This chat is deleted when the lesson closes, and your lecturer gets only an anonymous summary.</div>
+  </div>
+</div>
+<script>
+(function () {
+  const base = "/api/v1/sessions/{{ session.session_code }}";
+  const tutorUrl = `${base}/tutor/`;
+  const messagesUrl = `${base}/tutor/messages/`;
+  const csrfToken = "{{ csrf_token }}";
+  const noticeKey = "smartclass_tutor_notice_dismissed";
+  const POLL_MS = 3000;
+  const MAX_POLLS = 20;
+
+  const byId = (id) => document.getElementById(id);
+  const tabBtn = byId("btn-tab-tutor");
+  const notice = byId("tutor-notice");
+  const unavailable = byId("tutor-unavailable");
+  const unavailableText = byId("tutor-unavailable-text");
+  const log = byId("tutor-log");
+  const statusEl = byId("tutor-status");
+  const errorEl = byId("tutor-error");
+  const form = byId("tutor-form");
+  const input = byId("tutor-input");
+  const sendBtn = byId("tutor-send");
+  const remainingEl = byId("tutor-remaining");
+  const deleteBtn = byId("tutor-delete");
+
+  // The student whose chat is shown; empty while the tutor is not allowed.
+  let currentStudent = "";
+  // Bumped when the student or lesson changes, so late responses are ignored.
+  let generation = 0;
+  let loadSeq = 0;
+  let lastTutorAvailable;
+  let state;
+  let pollTimer = null;
+  // The last question sent and not yet answered: its text and request_id.
+  let lastAttempt = null;
+  let pendingNodes = [];
+
+  function freshState() {
+    return { loaded: false, available: false, reason: null, remaining: null, messages: [], sending: false, waiting: false, limitMessage: "", polls: 0, rechecked: false, stale: false };
+  }
+
+  function showError(text) {
+    errorEl.textContent = text || "";
+    errorEl.classList.toggle("d-none", !text);
+  }
+
+  function showStatus(text) {
+    statusEl.textContent = text || "";
+    statusEl.classList.toggle("d-none", !text);
+  }
+
+  function noticeDismissed() {
+    try { return localStorage.getItem(noticeKey) === "1"; } catch (e) { return false; }
+  }
+
+  function scrollToEnd() {
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function newRequestId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    // Plain http pages have no randomUUID.
+    const b = new Uint8Array(16);
+    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(b);
+    else b.forEach((_, i) => { b[i] = Math.floor(Math.random() * 256); });
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  function goToQa() {
+    const qaBtn = byId("btn-tab-qa");
+    if (qaBtn && window.bootstrap && bootstrap.Tab) bootstrap.Tab.getOrCreateInstance(qaBtn).show();
+  }
+
+  // What "Ask the lecturer" does for an uncovered question. Never posts anything.
+  function askLecturer(question) {
+    goToQa();
+    const qaBody = byId("qa-body");
+    if (!qaBody) return;
+    if (!qaBody.value.trim()) qaBody.value = question;
+    qaBody.focus();
+  }
+
+  function bubble(role, text) {
+    const mine = role === "STUDENT";
+    const el = document.createElement("div");
+    el.className = `rounded-3 p-2 px-3 ${mine ? "align-self-end bg-primary-subtle" : "align-self-start bg-light border"}`;
+    el.style.maxWidth = "85%";
+    if (!mine) {
+      const label = document.createElement("span");
+      label.className = "sc-pill sc-pill-indigo mb-1";
+      label.textContent = "AI";
+      el.appendChild(label);
+    }
+    const body = document.createElement("div");
+    body.dir = "auto";
+    body.className = "text-break";
+    body.style.whiteSpace = "pre-wrap";
+    body.textContent = text;
+    el.appendChild(body);
+    return el;
+  }
+
+  function messageNode(message, question) {
+    const el = bubble(message.role, message.body);
+    if (message.role === "STUDENT") return el;
+    const refs = message.references || [];
+    if (refs.length) {
+      const row = document.createElement("div");
+      row.className = "d-flex flex-wrap gap-1 mt-2";
+      refs.forEach((ref) => {
+        const link = document.createElement("a");
+        link.className = "sc-pill sc-pill-neutral text-decoration-none text-break";
+        link.style.borderRadius = "0.6rem";
+        link.href = `${base}/materials/${encodeURIComponent(ref.material_id)}/download/?portal=student`;
+        link.dir = "auto";
+        link.textContent = `${ref.file} · ${ref.label}`;
+        row.appendChild(link);
+      });
+      el.appendChild(row);
+    }
+    if (message.kind === "NOT_COVERED") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sm btn-outline-primary mt-2";
+      btn.textContent = "Ask the lecturer in Q&A";
+      btn.addEventListener("click", () => askLecturer(question));
+      el.appendChild(btn);
+    }
+    return el;
+  }
+
+  function removePending() {
+    pendingNodes.forEach((el) => el.remove());
+    pendingNodes = [];
+  }
+
+  // Appends only what changed, so screen readers do not hear the whole chat again.
+  function renderMessages() {
+    removePending();
+    let question = "";
+    let changed = false;
+    state.messages.forEach((message, i) => {
+      if (message.role === "STUDENT") question = message.body;
+      const signature = JSON.stringify([message.role, message.body, message.kind, message.references || []]);
+      const existing = log.children[i];
+      if (existing && existing.dataset.signature === signature) return;
+      while (log.children[i]) log.children[i].remove();
+      const el = messageNode(message, question);
+      el.dataset.signature = signature;
+      log.appendChild(el);
+      changed = true;
+    });
+    while (log.children.length > state.messages.length) log.lastElementChild.remove();
+    if (changed) scrollToEnd();
+  }
+
+  function updateControls() {
+    const busy = state.sending || state.waiting;
+    const limitReached = Boolean(state.limitMessage) || state.remaining === 0;
+    form.classList.toggle("d-none", !(state.loaded && state.available));
+    input.readOnly = busy;
+    input.disabled = limitReached;
+    sendBtn.disabled = busy || limitReached;
+    deleteBtn.disabled = busy;
+    deleteBtn.classList.toggle("d-none", !state.messages.length);
+    remainingEl.textContent = state.remaining === null ? ""
+      : `${state.remaining} ${state.remaining === 1 ? "message" : "messages"} left today`;
+    if (limitReached) {
+      showError(state.limitMessage || "You have used all your messages for today. You can ask again after midnight (Israel time). Q&A is still available.");
+    }
+  }
+
+  function render() {
+    renderMessages();
+    let reasonText = "";
+    if (state.loaded && !state.available) {
+      if (state.reason === "NO_MATERIALS") reasonText = "Your lecturer has not added files to this lesson yet, so the tutor has nothing to work from.";
+      else if (state.reason === "LESSON_CLOSED") reasonText = "The tutor works only while the lesson is open.";
+      else reasonText = "The tutor is not available right now.";
+    }
+    unavailableText.textContent = reasonText;
+    unavailable.classList.toggle("d-none", !reasonText);
+    updateControls();
+  }
+
+  function stopPolling() {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+
+  function reset() {
+    generation += 1;
+    stopPolling();
+    state = freshState();
+    lastAttempt = null;
+    removePending();
+    log.replaceChildren();
+    input.value = "";
+    showError("");
+    showStatus("");
+    notice.classList.toggle("d-none", noticeDismissed());
+    render();
+  }
+
+  function forgetAnsweredAttempt() {
+    if (!lastAttempt) return;
+    const asked = state.messages.filter((m) => m.role === "STUDENT" && m.body === lastAttempt.text).length;
+    const answered = state.messages.length && state.messages[state.messages.length - 1].role === "TUTOR";
+    if (answered && asked > lastAttempt.askedBefore) {
+      if (input.value.trim() === lastAttempt.text) input.value = "";
+      lastAttempt = null;
+      showError("");
+    }
+  }
+
+  async function load() {
+    if (!currentStudent || state.sending) return;
+    const requested = generation;
+    const seq = ++loadSeq;
+    const stale = () => requested !== generation || seq !== loadSeq;
+    stopPolling();
+    if (!state.loaded) showStatus("Loading...");
+    let res;
+    let data;
+    try {
+      res = await fetch(tutorUrl);
+      data = await res.json();
+    } catch (e) {
+      data = null;
+    }
+    if (stale() || state.sending) return;
+    if (!res || !res.ok || !data) {
+      state.loaded = false;
+      state.stale = true;
+      if (res && res.status === 403) {
+        state.messages = [];
+        render();
+      }
+      if (state.waiting) return schedulePoll();
+      showStatus("");
+      showError((data && data.detail) || "Could not load the chat. Open this tab again to retry.");
+      return;
+    }
+    if (!state.loaded) showError("");
+    state.stale = false;
+    state.loaded = true;
+    state.available = Boolean(data.available);
+    state.reason = data.reason || null;
+    state.remaining = typeof data.remaining_today === "number" ? data.remaining_today : null;
+    if (state.remaining > 0) state.limitMessage = "";
+    state.messages = state.reason === "LESSON_CLOSED" ? [] : (data.messages || []);
+    state.waiting = Boolean(data.answer_in_progress);
+    if (!state.waiting) {
+      state.polls = 0;
+      showStatus("");
+    }
+    render();
+    if (state.waiting) schedulePoll();
+    else forgetAnsweredAttempt();
+  }
+
+  function schedulePoll() {
+    stopPolling();
+    if (state.polls >= MAX_POLLS) {
+      state.waiting = false;
+      state.polls = 0;
+      state.stale = true;
+      // The form stays usable; the server still refuses a second answer at once.
+      showStatus("Still not finished. Try again in a moment.");
+      updateControls();
+      return;
+    }
+    state.polls += 1;
+    showStatus("Your previous question is still being answered…");
+    updateControls();
+    pollTimer = setTimeout(load, POLL_MS);
+  }
+
+  async function send() {
+    const text = input.value.trim();
+    if (!text || !currentStudent || state.sending || state.waiting || sendBtn.disabled) return;
+    const requested = generation;
+    if (!lastAttempt || lastAttempt.text !== text) {
+      const askedBefore = state.messages.filter((m) => m.role === "STUDENT" && m.body === text).length;
+      lastAttempt = { text, id: newRequestId(), askedBefore };
+    }
+    const attempt = lastAttempt;
+    stopPolling();
+    state.sending = true;
+    showError("");
+    showStatus("");
+    const thinking = bubble("TUTOR", "Thinking…");
+    thinking.classList.add("text-muted");
+    pendingNodes = [bubble("STUDENT", text), thinking];
+    pendingNodes[0].classList.add("opacity-75");
+    log.append(...pendingNodes);
+    updateControls();
+    scrollToEnd();
+
+    let res;
+    let data;
+    try {
+      res = await fetch(messagesUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
+        body: JSON.stringify({ request_id: attempt.id, body: text }),
+      });
+      data = await res.json();
+    } catch (e) {
+      data = null;
+    }
+    if (requested !== generation) return;
+    state.sending = false;
+    removePending();
+
+    const reply = data && (data.message || data);
+    if (res && res.ok && reply && typeof reply.body === "string") {
+      const answer = { ...reply, role: "TUTOR" };
+      const last = state.messages.slice(-2);
+      const alreadyShown = last.length === 2 && last[0].body === text && last[1].body === answer.body;
+      if (!alreadyShown) state.messages.push({ role: "STUDENT", body: text, kind: null, references: [] }, answer);
+      const remaining = data.remaining_today ?? reply.remaining_today;
+      if (typeof remaining === "number") state.remaining = remaining;
+      lastAttempt = null;
+      input.value = "";
+      render();
+      return;
+    }
+
+    const code = data && data.error_code;
+    const detail = (data && data.detail) || "";
+    if (code === "TUTOR_ANSWER_IN_PROGRESS") {
+      state.waiting = true;
+      state.polls = 0;
+      schedulePoll();
+      return;
+    }
+    // A definite refusal ends this attempt; after a network error the id is reused.
+    if (code) lastAttempt = null;
+    if (code === "TUTOR_DAILY_LIMIT") {
+      state.limitMessage = detail || "You have reached today's message limit.";
+      state.remaining = 0;
+    }
+    updateControls();
+    if (code !== "TUTOR_DAILY_LIMIT") {
+      showError(detail || "Could not get an answer. Check your connection and try again.");
+    }
+    if (code === "TUTOR_LESSON_CLOSED" || code === "TUTOR_NO_MATERIALS") load();
+  }
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    send();
+  });
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    // On touch devices Enter starts a new line; Send is the button.
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    e.preventDefault();
+    send();
+  });
+
+  deleteBtn.addEventListener("click", async () => {
+    if (!window.confirm("Delete this chat? This cannot be undone.")) return;
+    const requested = generation;
+    let res;
+    try {
+      res = await fetch(tutorUrl, { method: "DELETE", headers: { "X-CSRFToken": csrfToken } });
+    } catch (e) {
+      res = null;
+    }
+    if (requested !== generation) return;
+    if (res && res.ok) {
+      loadSeq += 1;
+      state.messages = [];
+      lastAttempt = null;
+      showError("");
+      render();
+      return;
+    }
+    const data = res ? await res.json().catch(() => ({})) : {};
+    showError(data.detail || "Could not delete the chat. Try again.");
+  });
+
+  byId("tutor-notice-close").addEventListener("click", () => {
+    notice.classList.add("d-none");
+    try { localStorage.setItem(noticeKey, "1"); } catch (e) { /* storage is blocked */ }
+  });
+
+  byId("tutor-go-qa").addEventListener("click", goToQa);
+
+  tabBtn.addEventListener("shown.bs.tab", () => {
+    if ((!state.loaded || state.stale) && !state.waiting) load();
+    else scrollToEnd();
+  });
+
+  window.aiTutor = {
+    setState({ allowed, live, tutorAvailable, studentId }) {
+      const student = allowed && live ? String(studentId || "") : "";
+      const availabilityChanged = typeof lastTutorAvailable === "boolean"
+        && typeof tutorAvailable === "boolean" && tutorAvailable !== lastTutorAvailable;
+      lastTutorAvailable = tutorAvailable;
+      if (student !== currentStudent) {
+        currentStudent = student;
+        reset();
+        if (student && tabBtn.classList.contains("active")) load();
+      } else if (student && state.loaded && !state.waiting && (availabilityChanged
+          || (tutorAvailable === true && state.reason === "NO_MATERIALS" && !state.rechecked))) {
+        state.rechecked = true;
+        load();
+      }
+    },
+  };
+
+  reset();
+})();
+</script>

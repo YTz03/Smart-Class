@@ -3,22 +3,31 @@
 Unlike the older API views these keep Django's CSRF protection: do not add csrf_exempt.
 """
 
+import secrets
+import uuid
+
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET, require_http_methods
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from classroom.services import (
     HomeworkDocService,
     LessonMaterialService,
     SmartClassError,
+    TutorService,
+    ValidationProblemError,
 )
 from classroom.views import (
     _get_session_or_404,
     _get_student_id_from_request,
+    _get_tutor_key,
     _handle_api_error,
     _is_course_lecturer,
+    _json_body,
     _require_course_lecturer,
     _require_session_student_access,
+    _set_tutor_key_cookie,
 )
 
 
@@ -88,4 +97,61 @@ def lesson_material_download_view(request, code: str, material_id: int):
         material.name, as_attachment=True
     )
     response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+def _tutor_student_id(request, session) -> str:
+    student_id = _get_student_id_from_request(request)
+    _require_session_student_access(request, session, student_id)
+    return student_id
+
+
+@never_cache
+@ensure_csrf_cookie
+@require_http_methods(["GET", "DELETE"])
+def tutor_chat_view(request, code: str):
+    try:
+        session = _get_session_or_404(code)
+        student_id = _tutor_student_id(request, session)
+        key = _get_tutor_key(request)
+        if request.method == "DELETE":
+            if key:
+                TutorService.delete_chat(session, student_id, key)
+            return HttpResponse(status=204)
+        new_key = "" if key else secrets.token_urlsafe(32)
+        response = JsonResponse(TutorService.state(session, student_id, key or new_key))
+        if new_key:
+            _set_tutor_key_cookie(response, new_key)
+        return response
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+@never_cache
+@require_POST
+def tutor_message_view(request, code: str):
+    new_key = ""
+    try:
+        session = _get_session_or_404(code)
+        student_id = _tutor_student_id(request, session)
+        data = _json_body(request)
+        if not isinstance(data, dict):
+            raise ValidationProblemError("The request body must be a JSON object.")
+        try:
+            request_id = uuid.UUID(str(data.get("request_id", "")))
+        except ValueError as exc:
+            raise ValidationProblemError("request_id must be a UUID.") from exc
+        key = _get_tutor_key(request)
+        if not key:
+            key = new_key = secrets.token_urlsafe(32)
+        reply = TutorService.ask(session, student_id, key, request_id, data.get("body"))
+        response = JsonResponse(
+            {**reply.message, "remaining_today": reply.remaining_today},
+            status=200 if reply.replay else 201,
+        )
+    except SmartClassError as exc:
+        response = _handle_api_error(exc, request)
+    # Set on errors too: a chat may already exist under this key.
+    if new_key:
+        _set_tutor_key_cookie(response, new_key)
     return response

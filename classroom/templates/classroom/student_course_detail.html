@@ -111,6 +111,9 @@
                   <a href="{% url 'student_portal' item.session.session_code %}?tab=qa" class="btn btn-sm btn-outline-primary">
                     <i class="bi bi-chat-left-text me-1"></i>Q&amp;A
                   </a>
+                  <a href="{% url 'student_portal' item.session.session_code %}?tab=tutor" class="btn btn-sm btn-outline-primary">
+                    <i class="bi bi-stars me-1"></i>AI Tutor
+                  </a>
                   <a href="{% url 'student_portal' item.session.session_code %}?tab=summary" class="btn btn-sm {% if item.has_published_summary %}btn-primary{% else %}btn-outline-secondary{% endif %}">
                     <i class="bi bi-journal-text me-1"></i>Lesson Summary
                   </a>

@@ -58,6 +58,7 @@
 <ul class="nav nav-pills sc-nav-pills mb-4" id="stu-nav-tabs" role="tablist">
   <li class="nav-item" id="nav-item-checkin"><button id="btn-tab-checkin" class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-checkin"><i class="bi bi-qr-code me-1"></i>Check-In</button></li>
   <li class="nav-item sc-gated-tab d-none" id="nav-item-qa"><button id="btn-tab-qa" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-qa"><i class="bi bi-chat-left-text me-1"></i>Q&amp;A</button></li>
+  <li class="nav-item sc-gated-tab d-none" id="nav-item-tutor"><button id="btn-tab-tutor" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-tutor"><i class="bi bi-stars me-1"></i>AI Tutor</button></li>
   <li class="nav-item sc-gated-tab d-none" id="nav-item-poll"><button id="btn-tab-poll" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-poll"><i class="bi bi-bar-chart me-1"></i>Polls</button></li>
   <li class="nav-item sc-gated-tab d-none" id="nav-item-summary"><button id="btn-tab-summary" class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-summary"><i class="bi bi-journal-text me-1"></i>Lesson Summary</button></li>
 </ul>
@@ -116,6 +117,8 @@
     </div>
     <div id="stu-qa-list" class="vstack gap-2"></div>
   </div>
+
+  {% include "classroom/_student_tutor.html" %}
 
   <div class="tab-pane fade" id="tab-poll">
     <div class="card p-4 mb-3">
@@ -278,6 +281,7 @@ document.getElementById("change-id-btn").addEventListener("click", async () => {
   const prevName = activeStudentName;
   saveIdentityLocally("", "");
   window.lessonMaterials.setAccess(false, "");
+  window.aiTutor.setState({ allowed: false, live: false, studentId: "" });
   await identifyStudent("", "");
   renderIdentityMode(false, prevSid, prevName);
   identityMsgEl.classList.add("d-none");
@@ -379,6 +383,9 @@ async function refreshStudent() {
   const navCheckin = document.getElementById("nav-item-checkin");
   const navQa = document.getElementById("nav-item-qa");
   const navPoll = document.getElementById("nav-item-poll");
+  const navTutor = document.getElementById("nav-item-tutor");
+  const tutorBtn = document.getElementById("btn-tab-tutor");
+  const tutorPane = document.getElementById("tab-tutor");
   const navSummary = document.getElementById("nav-item-summary");
   const checkinPane = document.getElementById("tab-checkin");
   const pollPane = document.getElementById("tab-poll");
@@ -415,16 +422,23 @@ async function refreshStudent() {
   if (navCheckin) navCheckin.classList.toggle("d-none", !isLive);
 
   window.lessonMaterials.setAccess(Boolean(access.allowed), activeStudentId);
+  window.aiTutor.setState({
+    allowed: Boolean(access.allowed),
+    live: isLive,
+    tutorAvailable: data.tutor_available,
+    studentId: activeStudentId,
+  });
 
   if (access.allowed) {
     if (navQa) navQa.classList.remove("d-none");
     if (navSummary) navSummary.classList.remove("d-none");
     if (navPoll) navPoll.classList.toggle("d-none", !isLive);
+    if (navTutor) navTutor.classList.toggle("d-none", !isLive);
     banner.classList.add("d-none");
     if (!appliedInitialTab && initialTabParam) {
       appliedInitialTab = true;
       const targetTabMap = isLive
-        ? { summary: "#tab-summary", qa: "#tab-qa", poll: "#tab-poll", checkin: "#tab-checkin" }
+        ? { summary: "#tab-summary", qa: "#tab-qa", poll: "#tab-poll", checkin: "#tab-checkin", tutor: "#tab-tutor" }
         : { summary: "#tab-summary", qa: "#tab-qa" };
       const targetSelector = targetTabMap[initialTabParam];
       if (targetSelector) {
@@ -437,12 +451,14 @@ async function refreshStudent() {
     if (!isLive) {
       if (checkinPane) checkinPane.classList.remove("show", "active");
       if (pollPane) pollPane.classList.remove("show", "active");
+      const tutorWasActive = tutorBtn && tutorBtn.classList.contains("active");
+      if (tutorPane) tutorPane.classList.remove("show", "active");
       const qaBtn = document.getElementById("btn-tab-qa");
       const summaryBtn = document.getElementById("btn-tab-summary");
       const qaActive = qaBtn && qaBtn.classList.contains("active");
       const sumActive = summaryBtn && summaryBtn.classList.contains("active");
       if (!qaActive && !sumActive) {
-        const fallbackBtn = initialTabParam === "summary" ? summaryBtn : qaBtn;
+        const fallbackBtn = !tutorWasActive && initialTabParam === "summary" ? summaryBtn : qaBtn;
         if (fallbackBtn && window.bootstrap && bootstrap.Tab) {
           bootstrap.Tab.getOrCreateInstance(fallbackBtn).show();
         }
@@ -456,10 +472,12 @@ async function refreshStudent() {
         bootstrap.Tab.getOrCreateInstance(checkinBtn).show();
       }
     } else {
-      ["tab-checkin", "tab-qa", "tab-poll", "tab-summary"].forEach((pid) => {
+      ["tab-checkin", "tab-qa", "tab-tutor", "tab-poll", "tab-summary"].forEach((pid) => {
         const pane = document.getElementById(pid);
         if (pane) pane.classList.remove("show", "active");
       });
+      // Otherwise Bootstrap would not show the pane again on the next click.
+      if (tutorBtn) tutorBtn.classList.remove("active");
     }
     let alertClass = "alert-secondary";
     if (access.status === "REJECTED") alertClass = "alert-danger";

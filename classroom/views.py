@@ -32,6 +32,7 @@ from classroom.services import (
     ForbiddenProblemError,
     GeminiAIService,
     HomeworkDocService,
+    LessonClosingService,
     NotFoundProblemError,
     PhotoHeadcountService,
     ProblemDetailsErrorHandler,
@@ -81,13 +82,37 @@ def _handle_api_error(exc: SmartClassError, request) -> JsonResponse:
 STUDENT_COOKIE_NAME = "smartclass_student_id"
 STUDENT_NAME_COOKIE_NAME = "smartclass_student_name"
 STUDENT_FIRST_QR_COOKIE = "smartclass_first_qr"
+# A random key per browser; a tutor chat opens only with it (and the same student).
+TUTOR_KEY_COOKIE_NAME = "smartclass_tutor_key"
+
+
+def _get_tutor_key(request) -> str:
+    try:
+        return str(request.get_signed_cookie(TUTOR_KEY_COOKIE_NAME, default=""))
+    except BadSignature:
+        return ""
+
+
+def _set_tutor_key_cookie(response: HttpResponse, key: str) -> None:
+    response.set_signed_cookie(
+        TUTOR_KEY_COOKIE_NAME,
+        key,
+        httponly=True,
+        samesite="Lax",
+        secure=settings.SESSION_COOKIE_SECURE,
+        max_age=86400 * 7,
+    )
 
 
 def _set_student_cookie(
-    response: HttpResponse, student_id: str, student_name: str | None = None
+    request, response: HttpResponse, student_id: str, student_name: str | None = None
 ) -> None:
     sid = str(student_id or "").strip()
     if sid:
+        normalize = StudentIdentityValidator.normalize_id_for_lookup
+        if normalize(sid) != normalize(_get_student_id_from_request(request)):
+            # Another student on this browser must not reach the earlier chat.
+            response.delete_cookie(TUTOR_KEY_COOKIE_NAME)
         response.set_signed_cookie(
             STUDENT_COOKIE_NAME,
             sid,
@@ -114,6 +139,7 @@ def _set_student_cookie(
 def _clear_student_cookies(response: HttpResponse) -> None:
     response.delete_cookie(STUDENT_COOKIE_NAME)
     response.delete_cookie(STUDENT_NAME_COOKIE_NAME)
+    response.delete_cookie(TUTOR_KEY_COOKIE_NAME)
 
 
 def _get_saved_student_identity(request) -> tuple[str, str]:
@@ -657,10 +683,10 @@ def toggle_session_status_view(request, code: str):
         session_code=code.strip().upper(),
         course__lecturer=request.user,
     )
-    if session.is_active():
-        session.close_session()
-    else:
-        session.reopen_session()
+    try:
+        LessonClosingService.toggle(session)
+    except NotFoundProblemError as exc:
+        raise Http404(exc.detail) from exc
     return redirect("lecturer_session", code=session.session_code)
 
 
@@ -813,6 +839,7 @@ def student_hub_view(request):
                 )
                 resp = redirect("student_hub")
                 _set_student_cookie(
+                    request,
                     resp, resolved_sid or canonical_sid, resolved_name or saved_sname
                 )
                 return resp
@@ -874,7 +901,7 @@ def student_hub_view(request):
         },
     )
     if saved_sid and resolved_name and resolved_name != saved_sname:
-        _set_student_cookie(resp, resolved_sid or saved_sid, resolved_name)
+        _set_student_cookie(request, resp, resolved_sid or saved_sid, resolved_name)
     return resp
 
 
@@ -906,6 +933,7 @@ def student_course_detail_view(request, course_id: int):
                 )
                 resp = redirect("student_course_detail", course_id=course.id)
                 _set_student_cookie(
+                    request,
                     resp, canonical_sid or normalized_id, resolved_name or saved_sname
                 )
                 return resp
@@ -1021,7 +1049,7 @@ def student_course_detail_view(request, course_id: int):
         },
     )
     if sid and student_name and student_name != saved_sname:
-        _set_student_cookie(resp, canonical_sid or sid, student_name)
+        _set_student_cookie(request, resp, canonical_sid or sid, student_name)
     return resp
 
 
@@ -1088,6 +1116,7 @@ def student_homework_view(request, hw_id: int):
                 )
                 resp = redirect("student_homework", hw_id=hw.id)
                 _set_student_cookie(
+                    request,
                     resp, canonical_sid or normalized_id, resolved_name
                 )
                 return resp
@@ -1329,6 +1358,9 @@ def api_live_state(request, code: str):
             ),
             "published_summary": None,
             "assignments": [],
+            "tutor_available": bool(
+                can_view_content and session.is_active() and session.materials.exists()
+            ),
         }
 
         if can_view_content:
@@ -1441,7 +1473,7 @@ def api_identify_student(request, code: str):
             status=200,
         )
         if student_id:
-            _set_student_cookie(resp, student_id, student_name=student_name)
+            _set_student_cookie(request, resp, student_id, student_name=student_name)
         else:
             _clear_student_cookies(resp)
         return resp
@@ -1516,6 +1548,7 @@ def api_checkin(request, code: str):
             )
         if record.approval_status != AttendanceRecord.ApprovalStatus.REJECTED:
             _set_student_cookie(
+                request,
                 resp, record.student_id, student_name=record.student_name
             )
         if STUDENT_FIRST_QR_COOKIE in request.COOKIES:
@@ -2084,7 +2117,7 @@ def api_submit_homework(request, hw_id: int):
             status=201,
         )
         if not _is_course_lecturer(request, assignment.course):
-            _set_student_cookie(resp, sid, student_name=name)
+            _set_student_cookie(request, resp, sid, student_name=name)
         return resp
     except SmartClassError as exc:
         return _handle_api_error(exc, request)
@@ -2164,7 +2197,7 @@ def api_my_homework_review(request, hw_id: int):
             status=200,
         )
         if not _is_course_lecturer(request, assignment.course):
-            _set_student_cookie(resp, sid, student_name=sub.student_name)
+            _set_student_cookie(request, resp, sid, student_name=sub.student_name)
         return resp
     except SmartClassError as exc:
         return _handle_api_error(exc, request)
