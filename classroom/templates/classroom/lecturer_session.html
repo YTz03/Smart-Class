@@ -29,6 +29,11 @@
     <a href="{% url 'projector' session.session_code %}" target="_blank" class="btn btn-dark">
       <i class="bi bi-display me-1"></i>Open Projector View
     </a>
+    <a href="smartclass-hud://open?url={{ request.scheme }}://{{ request.get_host }}&amp;session={{ session.session_code }}"
+       class="btn btn-info text-dark fw-semibold"
+       title="Launch the native always-on-top Lecturer HUD (requires one-time: python hud/register_protocol.py)">
+      <i class="bi bi-window-stack me-1"></i>Launch HUD
+    </a>
     <form method="post" action="{% url 'toggle_session_status' session.session_code %}">
       {% csrf_token %}
       <button type="submit" class="btn {% if session.is_active %}btn-outline-danger{% else %}btn-success{% endif %}">
@@ -510,7 +515,22 @@ async function refreshLecturer() {
   (data.poll_history || []).forEach(hp => {
     const div = document.createElement("div");
     div.className = "border-bottom py-2";
-    div.textContent = `${hp.question} — ${hp.total_votes} votes`;
+    const title = document.createElement("div");
+    title.className = "fw-semibold mb-1";
+    title.textContent = `${hp.question} — ${hp.total_votes} votes`;
+    div.appendChild(title);
+    (hp.options || []).forEach(opt => {
+      const pct = opt.percentage ?? 0;
+      const row = document.createElement("div");
+      row.className = "d-flex justify-content-between text-muted";
+      row.style.fontSize = "0.8rem";
+      const lbl = document.createElement("span");
+      lbl.textContent = opt.label;
+      const val = document.createElement("span");
+      val.textContent = `${opt.vote_count} (${pct}%)`;
+      row.append(lbl, val);
+      div.appendChild(row);
+    });
     hFrag.appendChild(div);
   });
   hBox.replaceChildren(hFrag);

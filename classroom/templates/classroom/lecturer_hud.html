@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart-Class HUD — {{ session.session_code }}</title>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <style>
+    :root {
+      --bg-glass: rgba(15, 23, 42, 0.92);
+      --bg-card: rgba(30, 41, 59, 0.92);
+      --border: rgba(148, 163, 184, 0.25);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent !important;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+    }
+
+    #hud-root {
+      position: fixed;
+      top: 0;
+      left: 0;
+      padding: 6px;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    /* ── Minimized Pill Bar ── */
+    .pill-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .hud-orb {
+      width: 52px;
+      height: 52px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #0f172a, #1e293b);
+      border: 2px solid var(--accent);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 0.5px;
+      cursor: grab;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      position: relative;
+      transition: transform 0.12s ease, border-color 0.2s ease;
+    }
+
+    .hud-orb:active {
+      cursor: grabbing;
+      transform: scale(0.95);
+    }
+
+    .hud-orb .status-dot {
+      position: absolute;
+      bottom: 2px;
+      right: 2px;
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      background: var(--green);
+      border: 2px solid #0f172a;
+    }
+
+    .hud-orb .status-dot.closed {
+      background: var(--red);
+    }
+
+    /* ── "?" Question Alert Button ── */
+    .q-alert-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 46px;
+      height: 46px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #f59e0b, #ea580c);
+      border: 2px solid #fef3c7;
+      color: #fff;
+      font-size: 22px;
+      font-weight: 900;
+      cursor: pointer;
+      position: relative;
+      box-shadow: 0 4px 16px rgba(245, 158, 11, 0.55);
+      animation: pulse-q 1.6s infinite;
+    }
+
+    .q-alert-btn.visible {
+      display: flex;
+    }
+
+    .q-alert-count {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--red);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid #0f172a;
+    }
+
+    @keyframes pulse-q {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.08); }
+    }
+
+    /* ── Quick Question Card (1-click from "?") ── */
+    .quick-card {
+      display: none;
+      width: 340px;
+      background: var(--bg-glass);
+      border: 1px solid var(--amber);
+      border-radius: 14px;
+      padding: 12px 14px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(12px);
+    }
+
+    .quick-card.visible {
+      display: block;
+    }
+
+    .quick-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 12px;
+      color: var(--amber);
+      font-weight: 700;
+    }
+
+    .quick-card-body {
+      font-size: 14px;
+      line-height: 1.45;
+      color: var(--text);
+      margin-bottom: 10px;
+      max-height: 120px;
+      overflow-y: auto;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .quick-card-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    /* ── Expanded HUD Panel ── */
+    .hud-panel {
+      display: none;
+      width: 370px;
+      max-height: 500px;
+      background: var(--bg-glass);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+      backdrop-filter: blur(14px);
+      flex-direction: column;
+    }
+
+    .hud-panel.visible {
+      display: flex;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: rgba(15, 23, 42, 0.96);
+      border-bottom: 1px solid var(--border);
+      cursor: grab;
+    }
+
+    .panel-header:active {
+      cursor: grabbing;
+    }
+
+    .panel-title {
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .privacy-pill {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      border: 1px solid transparent;
+    }
+
+    .privacy-pill.private {
+      background: rgba(34, 197, 94, 0.15);
+      color: #86efac;
+      border-color: rgba(34, 197, 94, 0.35);
+    }
+
+    .privacy-pill.shared {
+      background: rgba(245, 158, 11, 0.2);
+      color: #fde68a;
+      border-color: rgba(245, 158, 11, 0.5);
+    }
+
+    .icon-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    /* ── Tabs ── */
+    .tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.7);
+    }
+
+    .tab-btn {
+      flex: 1;
+      padding: 9px 6px;
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: rgba(56, 189, 248, 0.08);
+    }
+
+    .tab-content {
+      padding: 12px;
+      overflow-y: auto;
+      max-height: 390px;
+      display: none;
+    }
+
+    .tab-content.active {
+      display: block;
+    }
+
+    /* ── Buttons ── */
+    .btn-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn:hover {
+      background: rgba(51, 65, 85, 0.95);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #0f172a;
+      border-color: var(--accent);
+    }
+
+    .btn-green {
+      background: rgba(34, 197, 94, 0.2);
+      color: #86efac;
+      border-color: rgba(34, 197, 94, 0.4);
+    }
+
+    .btn-purple {
+      background: rgba(168, 85, 247, 0.2);
+      color: #e9d5ff;
+      border-color: rgba(168, 85, 247, 0.4);
+    }
+
+    .btn-red {
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.4);
+    }
+
+    /* ── QR Box ── */
+    .qr-box {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto 10px;
+      width: 220px;
+      height: 220px;
+    }
+
+    .qr-box svg {
+      width: 100%;
+      height: 100%;
+    }
+
+    .pin-banner {
+      text-align: center;
+      font-size: 24px;
+      font-weight: 900;
+      letter-spacing: 6px;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+
+    .stats-line {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* ── Q&A List ── */
+    .qa-item {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 8px;
+    }
+
+    .qa-item.pinned {
+      border-color: var(--purple);
+    }
+
+    .qa-item.resolved {
+      opacity: 0.6;
+    }
+
+    .qa-body {
+      font-size: 13px;
+      line-height: 1.4;
+      margin-bottom: 6px;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .qa-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    /* ── Poll Bars ── */
+    .poll-bar-wrap {
+      margin-bottom: 8px;
+    }
+
+    .poll-bar-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      margin-bottom: 3px;
+    }
+
+    .poll-bar-track {
+      height: 8px;
+      background: rgba(148, 163, 184, 0.2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .poll-bar-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud-root">
+    <!-- Minimized Pill + "?" Alert -->
+    <div class="pill-row">
+      <div id="hud-orb" class="hud-orb" title="Drag to move • Click to expand Smart-Class HUD">
+        SC
+        <span id="status-dot" class="status-dot {% if not session.is_active %}closed{% endif %}"></span>
+      </div>
+      <button id="q-alert-btn" class="q-alert-btn" title="New student question! Click to open">
+        ?
+        <span id="q-alert-count" class="q-alert-count">1</span>
+      </button>
+    </div>
+
+    <!-- 1-Click Question Quick Card -->
+    <div id="quick-card" class="quick-card">
+      <div class="quick-card-header">
+        <span>❓ New Student Question</span>
+        <button class="icon-btn" id="quick-close-btn" title="Dismiss">×</button>
+      </div>
+      <div id="quick-card-body" class="quick-card-body"></div>
+      <div id="quick-card-meta" class="quick-card-meta"></div>
+      <div class="btn-row">
+        <button class="btn btn-green" id="quick-resolve-btn">✓ Resolve</button>
+        <button class="btn btn-purple" id="quick-pin-btn">📌 Pin Example</button>
+        <button class="btn" id="quick-share-btn">👁 Show on Zoom</button>
+      </div>
+    </div>
+
+    <!-- Expanded HUD Panel -->
+    <div id="hud-panel" class="hud-panel">
+      <div id="panel-header" class="panel-header">
+        <div class="panel-title">
+          <span>{{ session.session_code }}</span>
+          <span id="privacy-pill" class="privacy-pill private" title="Click to toggle Zoom screen-share visibility">
+            🔒 Hidden from Zoom
+          </span>
+        </div>
+        <div style="display:flex; gap:4px;">
+          <button class="icon-btn" id="collapse-btn" title="Minimize HUD">−</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="qa">Q&amp;A</button>
+        <button class="tab-btn" data-tab="qr">QR Code</button>
+        <button class="tab-btn" data-tab="polls">Polls</button>
+      </div>
+
+      <!-- Q&A Tab -->
+      <div id="tab-qa" class="tab-content active">
+        <div class="btn-row" style="margin-bottom:8px; justify-content:space-between;">
+          <span id="qa-summary" style="font-size:11px; color:var(--muted);">Loading questions…</span>
+          <button class="btn" id="toggle-resolved-btn" style="padding:3px 8px; font-size:11px;">Show Resolved</button>
+        </div>
+        <div id="qa-list"></div>
+      </div>
+
+      <!-- QR Tab -->
+      <div id="tab-qr" class="tab-content">
+        <div id="qr-box" class="qr-box">Loading QR…</div>
+        <div id="pin-banner" class="pin-banner">----</div>
+        <div id="qr-stats" class="stats-line">Checked in: 0</div>
+      </div>
+
+      <!-- Polls Tab -->
+      <div id="tab-polls" class="tab-content">
+        <div id="active-poll-box" style="margin-bottom:10px;"></div>
+        <div style="font-size:11px; color:var(--muted); margin-bottom:6px;">Quick Launch Preset:</div>
+        <div class="btn-row">
+          <button class="btn btn-primary poll-preset-btn" data-preset="UNDERSTANDING">Understanding</button>
+          <button class="btn btn-primary poll-preset-btn" data-preset="PACE">Pace</button>
+          <button class="btn btn-primary poll-preset-btn" data-preset="ABCD">A / B / C / D</button>
+          <button class="btn btn-primary poll-preset-btn" data-preset="YESNO">Yes / No</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SESSION_CODE = "{{ session.session_code|escapejs }}";
+    const LIVE_STATE_URL = `/api/v1/sessions/${SESSION_CODE}/live-state/`;
+
+    let qtBridge = null;
+    let mode = "minimized"; // "minimized" | "quick" | "expanded"
+    let activeTab = "qa";
+    let showResolved = false;
+    let shareVisible = false;
+    let manualShareOverride = null;
+
+    let latestState = null;
+    let seenQuestionIds = new Set();
+    let initializedSeen = false;
+    let unreadQueue = [];
+    let currentQuickQuestion = null;
+
+    // ── Connect to PySide6 QWebChannel if running inside Desktop Overlay ──
+    if (typeof QWebChannel !== "undefined" && typeof qt !== "undefined" && qt.webChannelTransport) {
+      new QWebChannel(qt.webChannelTransport, (channel) => {
+        qtBridge = channel.objects.hudBridge;
+        syncNativeWindow();
+      });
+    }
+
+    function computeDesiredShareVisibility() {
+      if (manualShareOverride !== null) return manualShareOverride;
+      if (mode === "minimized") return false;
+      if (mode === "expanded" && (activeTab === "qr" || activeTab === "polls")) return true;
+      return false;
+    }
+
+    function syncNativeWindow() {
+      shareVisible = computeDesiredShareVisibility();
+      const pill = document.getElementById("privacy-pill");
+      if (shareVisible) {
+        pill.textContent = "👁 Visible on Zoom";
+        pill.className = "privacy-pill shared";
+      } else {
+        pill.textContent = "🔒 Hidden from Zoom";
+        pill.className = "privacy-pill private";
+      }
+
+      if (!qtBridge) return;
+      qtBridge.set_share_visible(shareVisible);
+
+      if (mode === "minimized") {
+        const w = unreadQueue.length > 0 ? 124 : 68;
+        qtBridge.set_window_size(w, 68);
+      } else if (mode === "quick") {
+        qtBridge.set_window_size(360, 290);
+      } else if (mode === "expanded") {
+        qtBridge.set_window_size(390, 560);
+      }
+    }
+
+    function setMode(newMode) {
+      mode = newMode;
+      manualShareOverride = null;
+      document.getElementById("quick-card").classList.toggle("visible", mode === "quick");
+      document.getElementById("hud-panel").classList.toggle("visible", mode === "expanded");
+      syncNativeWindow();
+    }
+
+    // ── Draggable Orb & Panel Header ──
+    function attachDrag(el, onClickCallback) {
+      let dragging = false;
+      let moved = false;
+      let startX = 0, startY = 0;
+
+      el.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("button") || e.target.closest(".privacy-pill")) return;
+        dragging = true;
+        moved = false;
+        startX = e.screenX;
+        startY = e.screenY;
+        el.setPointerCapture(e.pointerId);
+      });
+
+      el.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        const dx = e.screenX - startX;
+        const dy = e.screenY - startY;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+        if (moved) {
+          if (qtBridge) {
+            qtBridge.move_by(dx, dy);
+          } else {
+            const root = document.getElementById("hud-root");
+            const curLeft = parseInt(root.style.left || "0", 10);
+            const curTop = parseInt(root.style.top || "0", 10);
+            root.style.left = `${Math.max(0, curLeft + dx)}px`;
+            root.style.top = `${Math.max(0, curTop + dy)}px`;
+          }
+          startX = e.screenX;
+          startY = e.screenY;
+        }
+      });
+
+      el.addEventListener("pointerup", (e) => {
+        if (!dragging) return;
+        dragging = false;
+        el.releasePointerCapture(e.pointerId);
+        if (!moved && onClickCallback) onClickCallback();
+      });
+    }
+
+    attachDrag(document.getElementById("hud-orb"), () => {
+      setMode(mode === "expanded" ? "minimized" : "expanded");
+    });
+    attachDrag(document.getElementById("panel-header"), null);
+
+    // ── Tabs & Controls ──
+    document.getElementById("collapse-btn").addEventListener("click", () => setMode("minimized"));
+    document.getElementById("privacy-pill").addEventListener("click", () => {
+      manualShareOverride = !shareVisible;
+      syncNativeWindow();
+    });
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTab = btn.dataset.tab;
+        manualShareOverride = null;
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".tab-content").forEach((c) => c.classList.toggle("active", c.id === `tab-${activeTab}`));
+        syncNativeWindow();
+      });
+    });
+
+    document.getElementById("toggle-resolved-btn").addEventListener("click", (e) => {
+      showResolved = !showResolved;
+      e.target.textContent = showResolved ? "Hide Resolved" : "Show Resolved";
+      renderQA();
+    });
+
+    // ── "?" 1-Click Question Alert ──
+    function updateAlertBadge() {
+      const btn = document.getElementById("q-alert-btn");
+      const countEl = document.getElementById("q-alert-count");
+      if (unreadQueue.length > 0) {
+        btn.classList.add("visible");
+        countEl.textContent = unreadQueue.length;
+      } else {
+        btn.classList.remove("visible");
+      }
+      if (mode === "minimized") syncNativeWindow();
+    }
+
+    document.getElementById("q-alert-btn").addEventListener("click", () => {
+      if (unreadQueue.length === 0) return;
+      currentQuickQuestion = unreadQueue.shift();
+      updateAlertBadge();
+      document.getElementById("quick-card-body").textContent = currentQuickQuestion.body;
+      document.getElementById("quick-card-meta").textContent =
+        `${currentQuickQuestion.author || "Student"} • ▲ ${currentQuickQuestion.upvotes || 0}`;
+      setMode("quick");
+    });
+
+    document.getElementById("quick-close-btn").addEventListener("click", () => {
+      currentQuickQuestion = null;
+      setMode("minimized");
+    });
+
+    document.getElementById("quick-resolve-btn").addEventListener("click", async () => {
+      if (!currentQuickQuestion) return;
+      await moderateComment(currentQuickQuestion.id, "resolve");
+      currentQuickQuestion = null;
+      setMode("minimized");
+    });
+
+    document.getElementById("quick-pin-btn").addEventListener("click", async () => {
+      if (!currentQuickQuestion) return;
+      await moderateComment(currentQuickQuestion.id, "pin");
+      currentQuickQuestion = null;
+      setMode("minimized");
+    });
+
+    document.getElementById("quick-share-btn").addEventListener("click", () => {
+      manualShareOverride = !shareVisible;
+      syncNativeWindow();
+    });
+
+    // ── API Actions ──
+    async function moderateComment(commentId, action) {
+      await fetch(`/api/v1/comments/${commentId}/moderate/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      await pollLiveState();
+    }
+
+    async function launchPresetPoll(preset) {
+      const titles = {
+        UNDERSTANDING: "How well do you understand this topic?",
+        PACE: "How is the lecture pace?",
+        ABCD: "Select your answer (A / B / C / D)",
+        YESNO: "Quick Yes / No Check",
+      };
+      await fetch(`/api/v1/sessions/${SESSION_CODE}/polls/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: titles[preset] || preset, preset_type: preset }),
+      });
+      await pollLiveState();
+    }
+
+    async function closePoll(pollId) {
+      await fetch(`/api/v1/polls/${pollId}/close/`, { method: "POST" });
+      await pollLiveState();
+    }
+
+    document.querySelectorAll(".poll-preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => launchPresetPoll(btn.dataset.preset));
+    });
+
+    // ── Rendering ──
+    function renderQA() {
+      if (!latestState) return;
+      const allComments = latestState.comments || [];
+      const unresolvedCount = allComments.filter((c) => !c.is_resolved && !c.is_hidden).length;
+      document.getElementById("qa-summary").textContent = `${unresolvedCount} open • ${allComments.length} total`;
+
+      const filtered = allComments.filter((c) => !c.is_hidden && (showResolved || !c.is_resolved));
+      const container = document.getElementById("qa-list");
+      if (filtered.length === 0) {
+        container.innerHTML = `<div style="font-size:12px; color:var(--muted); text-align:center; padding:20px 0;">No open questions yet.</div>`;
+        return;
+      }
+
+      container.innerHTML = "";
+      filtered.forEach((c) => {
+        const div = document.createElement("div");
+        div.className = `qa-item${c.is_pinned ? " pinned" : ""}${c.is_resolved ? " resolved" : ""}`;
+        div.innerHTML = `
+          <div class="qa-body"></div>
+          <div class="qa-meta">
+            <span>${c.is_pinned ? "📌 " : ""}${c.author || "Student"}</span>
+            <span>▲ ${c.upvotes || 0}</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-green" data-act="resolve">${c.is_resolved ? "Reopen" : "✓ Resolve"}</button>
+            <button class="btn btn-purple" data-act="pin">${c.is_pinned ? "Unpin" : "📌 Pin Example"}</button>
+            <button class="btn btn-red" data-act="hide">Hide</button>
+          </div>
+        `;
+        div.querySelector(".qa-body").textContent = c.body;
+        div.querySelectorAll("button[data-act]").forEach((b) => {
+          b.addEventListener("click", () => moderateComment(c.id, b.dataset.act));
+        });
+        container.appendChild(div);
+      });
+    }
+
+    function renderQR() {
+      if (!latestState) return;
+      if (latestState.qr_svg) {
+        document.getElementById("qr-box").innerHTML = latestState.qr_svg;
+      }
+      document.getElementById("pin-banner").textContent = latestState.pin || "----";
+      const checked = latestState.checked_in_count ?? 0;
+      const enrolled = latestState.enrolled_count ?? 0;
+      document.getElementById("qr-stats").textContent =
+        `Checked in: ${checked} / ${enrolled} • Refreshes in ${latestState.seconds_remaining ?? 0}s`;
+    }
+
+    function renderPolls() {
+      if (!latestState) return;
+      const box = document.getElementById("active-poll-box");
+      const poll = latestState.active_poll;
+      if (!poll) {
+        box.innerHTML = `<div style="font-size:12px; color:var(--muted); margin-bottom:8px;">No active poll right now.</div>`;
+        return;
+      }
+      let html = `<div style="font-size:13px; font-weight:700; margin-bottom:8px;"></div>`;
+      box.innerHTML = html;
+      box.firstChild.textContent = poll.question;
+
+      (poll.options || []).forEach((opt) => {
+        const pct = opt.percentage ?? 0;
+        const row = document.createElement("div");
+        row.className = "poll-bar-wrap";
+        row.innerHTML = `
+          <div class="poll-bar-label"><span></span><span>${opt.vote_count || 0} (${pct}%)</span></div>
+          <div class="poll-bar-track"><div class="poll-bar-fill" style="width:${pct}%"></div></div>
+        `;
+        row.querySelector(".poll-bar-label span").textContent = opt.label;
+        box.appendChild(row);
+      });
+
+      const closeBtn = document.createElement("button");
+      closeBtn.className = "btn btn-red";
+      closeBtn.textContent = "Close Poll";
+      closeBtn.style.marginTop = "4px";
+      closeBtn.addEventListener("click", () => closePoll(poll.id));
+      box.appendChild(closeBtn);
+    }
+
+    async function pollLiveState() {
+      try {
+        const res = await fetch(LIVE_STATE_URL, { credentials: "same-origin" });
+        if (!res.ok) return;
+        const data = await res.json();
+        latestState = data;
+
+        const dot = document.getElementById("status-dot");
+        dot.classList.toggle("closed", data.status !== "ACTIVE");
+
+        // Detect newly arrived unresolved QUESTION comments
+        const comments = data.comments || [];
+        if (!initializedSeen) {
+          comments.forEach((c) => seenQuestionIds.add(c.id));
+          initializedSeen = true;
+        } else {
+          let added = false;
+          comments.forEach((c) => {
+            if (!seenQuestionIds.has(c.id)) {
+              seenQuestionIds.add(c.id);
+              if (c.category === "QUESTION" && !c.is_resolved && !c.is_hidden) {
+                unreadQueue.push(c);
+                added = true;
+              }
+            }
+          });
+          if (added) updateAlertBadge();
+        }
+
+        renderQA();
+        renderQR();
+        renderPolls();
+      } catch (err) {
+        // Ignore transient network errors during polling
+      }
+    }
+
+    pollLiveState();
+    setInterval(pollLiveState, 2000);
+  </script>
+</body>
+</html>

@@ -73,3 +73,54 @@
 - [x] **10.** Implement & test the containerized Django + PostgreSQL 16 web app (`smartclass/`, `classroom/`, `Dockerfile`, `docker-compose.yml` — 36 `pytest` tests passing + 3 opt-in live-Gemini tests (all verified live) in Docker)
 - [ ] **11.** Perform 10-minute live demo in class (~25/11/2026)
 - [ ] **12.** Finalize conclusion & results write-up
+
+---
+
+## How to Activate Smart-Class
+
+### 1. Start the Web Application (Docker Compose)
+> **Prerequisite:** Make sure **Docker** (Docker Desktop on Windows, or the Docker daemon on Linux) is running first.
+
+```bash
+docker compose up --build
+```
+The server will be available at `http://127.0.0.1:8000` (lecturer dashboard at `/lecturer/`).
+
+**Default Demo Lecturer Login** *(seeded via `seed_demo`)*:
+
+- **Username:** `lecturer`
+- **Password:** `smartclass2026`
+- **Demo Session Code:** `DEMO26`
+
+### 2. Launch the Lecturer HUD
+> **One-Time Setup (Windows & Linux):** Install PySide6 and register the `smartclass-hud://` desktop protocol so the browser button launches the native always-on-top overlay directly:
+> ```bash
+> pip install -r hud/requirements-hud.txt
+> python hud/register_protocol.py
+> ```
+
+- **From the Session Page (1-Click):** Open any active session in `/lecturer/` and click the **Launch HUD** button (right next to *Open Projector View*). Chrome will launch the native frameless, always-on-top HUD overlay.
+- **Or from the Terminal:**
+  ```bash
+  python hud/launcher.py --url http://127.0.0.1:8000 --session <SESSION_CODE>
+  ```
+- **Controls:**
+  - **Drag** the minimized `SC` button anywhere on screen.
+  - **Click `SC`** to open QR Code, Q&A (Resolve / Pin as Example / Clickable Comments), and Polls (Active, Prepared Polls folder, and Quick Presets).
+  - **Click `?`** whenever a new student question arrives to open and handle it in 1 click.
+
+### 3. Shut Down & Clean Up Docker Memory
+1. **Close the Lecturer HUD:** Click the `×` button in the top-right corner of the expanded HUD panel.
+2. **Stop the Smart-Class Containers:**
+   ```bash
+   # Stop and remove containers (keeps your PostgreSQL database data)
+   docker compose down
+   ```
+   *(To also delete the local PostgreSQL database volume, run `docker compose down -v`.)*
+3. **Free Disk Space & Docker Cache:**
+   ```bash
+   # Remove unused images, stopped containers, and build cache
+   docker system prune -af
+   docker builder prune -af
+   ```
+4. **Free RAM:** Quit **Docker Desktop** from the Windows system tray (or stop the Docker service on Linux with `sudo systemctl stop docker`).

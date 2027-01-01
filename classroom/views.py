@@ -704,6 +704,21 @@ def projector_view(request, code: str):
 
 
 @login_required
+def lecturer_hud_view(request, code: str):
+    session = get_object_or_404(
+        LectureSession.objects.select_related("course"),
+        session_code=code.strip().upper(),
+        course__lecturer=request.user,
+    )
+    site_url = request.build_absolute_uri("/").rstrip("/")
+    return render(
+        request,
+        "classroom/lecturer_hud.html",
+        {"session": session, "course": session.course, "site_url": site_url},
+    )
+
+
+@login_required
 def lecturer_homework_view(request, hw_id: int):
     hw = get_object_or_404(
         HomeworkAssignment.objects.select_related("course"),

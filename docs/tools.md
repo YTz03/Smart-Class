@@ -26,6 +26,7 @@ All backend dependencies, database engines, computer-vision libraries, and tests
 | **Frontend UI** | **HTML5 + Bootstrap 5 + Vanilla JS (`fetch`)** | CDN / bundled static | Responsive mobile-first student view & high-contrast projector UI; supports UTF-8 Hebrew/English bilingual content and 2-second JSON polling without npm/SPA build overhead (KISS). |
 | **QR Generation** | **`qrcode` (Python)** | `qrcode 8.2` | Server-side SVG QR rendering (`<svg>`) rotated every 15 seconds with zero temporary image files on disk. |
 | **Spreadsheet I/O** | **Python `csv` + `openpyxl`** | stdlib + `openpyxl 3.1.5` | Ingests `.csv` / `.xlsx` teacher course rosters (`Student ID`, `Full Name`) and generates UTF-8-BOM CSVs and formatted `.xlsx` sheets (per-lecture and full-course matrix). |
+| **Lecturer Desktop HUD** | **`PySide6` (Qt 6 Widgets + QtSvg)** | `PySide6 >= 6.5` *(local desktop client, `hud/requirements-hud.txt`)* | Cross-platform (Windows & Linux) frameless, transparent, always-on-top overlay that floats over PowerPoint Slide Show and alongside Zoom's HUD. Launched via 1-click `smartclass-hud://` protocol from the session page. Kept outside Docker so the server image stays slim. |
 
 ### 2.2 CV, AI & GitHub Inspection Tools (Verified SDK & Container Spikes)
 | Layer | Tool / Library | Measured Container Version | Target Role & Verification Status |

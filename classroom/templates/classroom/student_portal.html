@@ -538,7 +538,11 @@ async function refreshStudent() {
 
   // Q&A list
   const qaBox = document.getElementById("stu-qa-list");
-  const commentsList = data.comments || [];
+  const commentsList = [...(data.comments || [])].sort(
+    (a, b) =>
+      (b.created_at || "").localeCompare(a.created_at || "") ||
+      ((b.id || 0) - (a.id || 0))
+  );
   const commentsSig = JSON.stringify(commentsList);
   if (commentsSig !== lastCommentsSig) {
     lastCommentsSig = commentsSig;
@@ -589,7 +593,13 @@ async function refreshStudent() {
             const repRes = await fetch(`/api/v1/comments/${c.id}/replies/`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ portal: "student", author_id: s, author_name: sname, body: text }),
+              body: JSON.stringify({
+                portal: "student",
+                author_id: s,
+                author_name: sname,
+                body: text,
+                is_anonymous_to_peers: Boolean(document.getElementById("qa-anon")?.checked),
+              }),
             });
             if (repRes.ok) {
               repIn.value = "";
@@ -648,9 +658,7 @@ async function refreshStudent() {
       });
       card.querySelector(".js-qa-replies").replaceChildren(repFrag);
 
-      if (isNew) {
-        qaBox.appendChild(card);
-      } else if (qaBox.children[idx] !== card) {
+      if (qaBox.children[idx] !== card) {
         qaBox.insertBefore(card, qaBox.children[idx] || null);
       }
     });

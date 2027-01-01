@@ -62,6 +62,11 @@ urlpatterns = [
         name="projector",
     ),
     path(
+        "lecturer/sessions/<str:code>/hud/",
+        views.lecturer_hud_view,
+        name="lecturer_hud",
+    ),
+    path(
         "lecturer/homework/<int:hw_id>/",
         views.lecturer_homework_view,
         name="lecturer_homework",
