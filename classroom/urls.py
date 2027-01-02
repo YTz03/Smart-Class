@@ -237,6 +237,21 @@ urlpatterns = [
         name="api_analyze_homework",
     ),
     path(
+        "api/v1/homework/<int:hw_id>/bulk-import/",
+        views.api_bulk_import_homework,
+        name="api_bulk_import_homework",
+    ),
+    path(
+        "api/v1/homework/<int:hw_id>/submissions/<int:sub_id>/update/",
+        views.api_update_homework_submission,
+        name="api_update_homework_submission",
+    ),
+    path(
+        "api/v1/homework/<int:hw_id>/publish/",
+        views.api_publish_homework,
+        name="api_publish_homework",
+    ),
+    path(
         "api/v1/homework/<int:hw_id>/my-review/",
         views.api_my_homework_review,
         name="api_my_homework_review",

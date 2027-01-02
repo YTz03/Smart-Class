@@ -1,0 +1,12 @@
+Student Name: David Peretz
+Student ID: 100000004
+(Group homework partner: Eve)
+
+Question 1:
+(a) P(T+) = 0.95 * 0.02 + 0.05 * 0.98 = 0.068.
+(b) P(D|T+) = 0.019 / 0.068 ≈ 0.2794.
+(c) E[Cost|T+] = 100 * 0.2794 + 20 * 0.7206 = $42.35.
+
+Question 2:
+(a) E[X] = 2.5.
+(b) Var(X) = 7.5 - 6.25 = 1.25.

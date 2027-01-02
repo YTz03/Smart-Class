@@ -173,6 +173,7 @@ class GeminiAIService:
         session: LectureSession,
         transcript_text: str = "",
         uploaded_file=None,
+        language: str = "en",
     ) -> dict:
         text_payload = str(transcript_text or "").strip()
         media_temp_path: pathlib.Path | None = None
@@ -206,9 +207,18 @@ class GeminiAIService:
                 "Please provide transcript text or upload a .vtt/.srt/.txt/.mp4/.m4a/.mp3 file."
             )
 
+        lang_code = "he" if str(language or "").strip().lower().startswith("he") else "en"
+        lang_instruction = (
+            "IMPORTANT: Write ALL output text in natural, clear Hebrew (עברית), "
+            "keeping JSON keys in English and standard technical terms in English where appropriate.\n\n"
+            if lang_code == "he"
+            else "IMPORTANT: Write ALL output text in natural, clear English.\n\n"
+        )
+
         prompt = (
             f"Analyze lecture '{session.title}' for course '{session.course.title}' "
             "and produce a thorough, student-ready academic lecture summary grounded strictly in the content provided.\n\n"
+            f"{lang_instruction}"
             "Requirements for each JSON field:\n"
             "1. executive_summary: Write an in-depth, multi-paragraph executive summary (2-3 paragraphs, 6-10 sentences total) "
             "separated by newline breaks. Do NOT write a generic 1-sentence overview listing topics. Synthesize:\n"
@@ -219,8 +229,10 @@ class GeminiAIService:
             "common mistakes to avoid, and key practical conclusions.\n"
             "2. key_concepts: List each major concept using the format "
             "'Concept Name — concise 1-sentence technical explanation from the lecture'.\n"
-            "3. topic_timeline: List chronological segments using the format "
-            "'MM:SS — Segment Title: concrete summary of what was covered'.\n"
+            "3. topic_timeline: Cover the ENTIRE lecture from start to finish (00:00:00 through the very end of the recording/transcript — "
+            "do NOT stop early or omit the second half). Use chronological segments with format "
+            "'HH:MM:SS — Segment Title: concrete summary of what was covered' (or 'MM:SS' if under 1 hour), "
+            "making sure the final segment reflects the end of the lecture.\n"
             "4. action_items: List every concrete homework task, repository/assignment instruction, reading, quiz prep, "
             "and deadline stated in the lecture.\n"
             "5. teaching_review (PRIVATE FOR LECTURER ONLY — NEVER SHOWN TO STUDENTS): Provide an honest, constructive "
@@ -233,7 +245,7 @@ class GeminiAIService:
             "Return strictly valid JSON matching this structure:\n"
             '{"executive_summary": "Paragraph 1...\\n\\nParagraph 2...\\n\\nParagraph 3...", '
             '"key_concepts": ["Concept 1 — technical explanation", "Concept 2 — technical explanation"], '
-            '"topic_timeline": ["00:00 — Intro: summary", "02:00 — Deep Dive: summary"], '
+            '"topic_timeline": ["00:00:00 — Intro: summary", "00:30:00 — Core Topic: summary", "01:15:00 — Wrap-up: summary"], '
             '"action_items": ["Concrete task with deadline"], '
             '"teaching_review": {"overall_assessment": "...", "what_went_well": ["..."], '
             '"areas_for_improvement": ["..."], "actionable_recommendations": ["..."]}}'
@@ -339,7 +351,7 @@ class GeminiAIService:
 
     @classmethod
     def run_batch_homework_review(
-        cls, assignment: HomeworkAssignment
+        cls, assignment: HomeworkAssignment, language: str = "en"
     ) -> HomeworkAssignment:
         submissions = list(
             assignment.submissions.order_by("student_id")
@@ -350,8 +362,9 @@ class GeminiAIService:
             )
 
         submission_bundles: list[str] = []
+        multimodal_parts: list = []
         for sub in submissions:
-            sub.fetch_error = ""
+            sub.fetch_error = "" if not (sub.fetch_error or "").startswith("UNMATCHED:") else sub.fetch_error
             content_for_ai = sub.code_content
             if sub.submission_type == HomeworkSubmission.SubmissionType.GITHUB_URL:
                 try:
@@ -363,6 +376,21 @@ class GeminiAIService:
                     sub.fetch_error = str(exc)
                     content_for_ai = f"[REPOSITORY FETCH ERROR: {sub.fetch_error}]"
             sub.save(update_fields=["code_content", "fetch_error"])
+            if content_for_ai.startswith("[[SC_BINARY:"):
+                import base64 as _b64
+                try:
+                    header, b64_data = content_for_ai.split("]]", 1)
+                    _, mime, fname = header[2:].split(":", 2)
+                    raw_bytes = _b64.b64decode(b64_data)
+                    multimodal_parts.append(
+                        f"--- ATTACHED SUBMISSION FILE FOR STUDENT_ID: {sub.student_id} | NAME: {sub.student_name} | FILE: {fname} ---"
+                    )
+                    multimodal_parts.append(
+                        types.Part.from_bytes(data=raw_bytes, mime_type=mime)
+                    )
+                    content_for_ai = f"[See attached {mime} file '{fname}' below. Student name or ID may appear inside the PDF/image.]"
+                except Exception as exc:
+                    content_for_ai = f"[FILE DECODE ERROR: {exc}]"
             submission_bundles.append(
                 f"--- STUDENT_ID: {sub.student_id} | NAME: {sub.student_name} | TYPE: {sub.submission_type} ---\n"
                 f"{content_for_ai}\n"
@@ -379,8 +407,17 @@ class GeminiAIService:
                 f"{attachment_text}"
             )
 
+        lang_code = "he" if str(language or "").strip().lower().startswith("he") else "en"
+        lang_instruction = (
+            "IMPORTANT: Write ALL output text (cohort_summary, qualitative_feedback, anonymized_peer_insight) "
+            "in natural, clear Hebrew (עברית), keeping JSON keys in English and standard math/code terms in English where appropriate.\n"
+            if lang_code == "he"
+            else "IMPORTANT: Write ALL output text (cohort_summary, qualitative_feedback, anonymized_peer_insight) in natural, clear English.\n"
+        )
+
         batch_prompt = (
             f"You are grading homework assignment '{assignment.title}' for course '{assignment.course.title}'.\n"
+            f"{lang_instruction}"
             f"Assignment Prompt / Rubric:\n{prompt_section}\n\n"
             "Carefully inspect every student's submitted work requirement-by-requirement against the rubric/assignment instructions, "
             "and compare ALL submissions across the entire class cohort.\n"
@@ -395,13 +432,16 @@ class GeminiAIService:
             "   - ONLY state that more/most students in the class made the same mistake when 2 or more submissions in this batch actually made that mistake.\n"
             "   - If a student made a mistake on a part that the other student(s) solved correctly, clearly state it as an individual mistake/gap rather than claiming classmates made it.\n"
             "4. Write a detailed qualitative_feedback paragraph referencing each rubric criterion/question and what the student got right or wrong, "
-            "explicitly noting any mistake they made that most/more students in the class also made.\n"
+            "explicitly noting any mistake they made that most/more students in the class also made. Distinguish root mistakes from cascading carry-through errors across parts of a question and award partial credit for correct method on subsequent parts.\n"
             "5. Write anonymized_peer_insight comparing this student accurately to the actual class average (explicitly state whether "
             "their score is above, around, or below the batch average) and calling out shared class-wide mistakes vs. individual strengths/gaps, "
             "with ZERO classmate names, student IDs, or repository URLs.\n"
-            "6. Summarize overall class performance and common shared mistakes per part in cohort_summary.\n"
+            "6. Summarize overall class performance and common shared mistakes per part in cohort_summary. "
+            "Do NOT calculate or state a numeric class average in cohort_summary (the app computes and displays the exact average_score separately).\n"
             "7. If a submission has a REPOSITORY FETCH ERROR, assign score 0 and note the inaccessible repo clearly.\n"
-            "8. Return strictly valid JSON matching this exact structure:\n"
+            "8. If two or more submissions appear identical or very closely copied, DO NOT dismiss or zero them out—grade them normally and add a brief note "
+            "in cohort_summary and their qualitative_feedback that they share identical/similar work (as this may be permitted group homework).\n"
+            "9. Return strictly valid JSON matching this exact structure:\n"
             '{"cohort_summary": "overall class performance summary string", '
             '"reviews": [{"student_id": "exact student_id string", "score": 90, '
             '"qualitative_feedback": "feedback paragraph", '
@@ -433,6 +473,8 @@ class GeminiAIService:
                         config=types.UploadFileConfig(mime_type="application/pdf"),
                     )
                     contents = [uploaded_pdf, batch_prompt]
+            if multimodal_parts:
+                contents = (contents if isinstance(contents, list) else [contents]) + multimodal_parts
 
             response = cls._generate_content_with_fallback(
                 client=client,
@@ -490,7 +532,7 @@ class GeminiAIService:
                 "evaluated_count": len(parsed.reviews),
             }
             assignment.analysis_status = HomeworkAssignment.AnalysisStatus.COMPLETED
-            assignment.results_published = True
+            assignment.results_published = False
             assignment.save(
                 update_fields=[
                     "cohort_summary",

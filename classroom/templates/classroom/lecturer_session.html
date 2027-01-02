@@ -147,7 +147,13 @@
       <form id="summary-gen-form" class="mb-3">
         <textarea id="summary-transcript" rows="3" class="form-control mb-2" style="overflow-y: hidden; resize: none; line-height: 1.5;" dir="auto" placeholder="Paste transcript or notes..."></textarea>
         <div class="row g-2">
-          <div class="col-sm-8"><input type="file" id="summary-file" accept=".vtt,.srt,.txt,.mp4,.m4a,.mp3" class="form-control form-control-sm"></div>
+          <div class="col-sm-5"><input type="file" id="summary-file" accept=".vtt,.srt,.txt,.mp4,.m4a,.mp3" class="form-control form-control-sm"></div>
+          <div class="col-sm-3">
+            <select id="summary-lang" class="form-select form-select-sm" title="Summary output language">
+              <option value="en">English</option>
+              <option value="he">עברית (Hebrew)</option>
+            </select>
+          </div>
           <div class="col-sm-4 d-grid"><button type="submit" id="summary-gen-btn" class="btn btn-sm btn-primary"><i class="bi bi-magic me-1"></i>Generate Draft</button></div>
         </div>
       </form>
@@ -925,17 +931,22 @@ document.getElementById("summary-gen-form").addEventListener("submit", async (e)
   msg.textContent = "Generating AI summary draft...";
   try {
     const fileEl = document.getElementById("summary-file");
+    const langVal = document.getElementById("summary-lang")?.value || "en";
     let res;
     if (fileEl.files.length > 0) {
       const fd = new FormData();
       fd.append("transcript", document.getElementById("summary-transcript").value);
+      fd.append("language", langVal);
       fd.append("file", fileEl.files[0]);
       res = await fetch(`/api/v1/sessions/${CODE}/summary/draft/`, { method: "POST", body: fd });
     } else {
       res = await fetch(`/api/v1/sessions/${CODE}/summary/draft/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript: document.getElementById("summary-transcript").value }),
+        body: JSON.stringify({
+          transcript: document.getElementById("summary-transcript").value,
+          language: langVal,
+        }),
       });
     }
     const data = await res.json();

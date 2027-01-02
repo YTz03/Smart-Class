@@ -1,0 +1,14 @@
+Coding Homework Assignment — ShoppingCart Mini-Project (100 Points)
+
+Task: Implement a Python class `ShoppingCart` in a single `.py` file with:
+1. (25 pts) `add_item(name: str, price: float, qty: int = 1)`
+   - Raises `ValueError` if `price < 0` or `qty <= 0`.
+2. (25 pts) `subtotal() -> float`
+   - Returns sum of `price * qty` across all items.
+3. (25 pts) `apply_discount(percent: float) -> float`
+   - Validates `0 <= percent <= 100` (raises `ValueError` otherwise).
+   - Returns `subtotal * (1 - percent / 100.0)`.
+4. (25 pts) `total(discount_percent: float = 0.0, tax_rate: float = 0.17) -> float`
+   - Applies discount FIRST, then adds tax: `discounted * (1 + tax_rate)`, rounded to 2 decimals.
+
+Include your full name and student ID in a comment at the top of your file.

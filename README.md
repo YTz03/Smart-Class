@@ -78,7 +78,34 @@
 
 ## How to Activate Smart-Class
 
-### 1. Start the Web Application (Docker Compose)
+### 1. Configure Environment Variables (Required for AI Features)
+To use **Lesson Summary** (Part 5) and **Homework Checker** (Part 6), you need a Google Gemini API key. Copy `.env.example` to `.env` in the project root and set your key:
+
+```bash
+# Windows (PowerShell)
+Copy-Item .env.example .env
+
+# Linux / macOS
+cp .env.example .env
+```
+
+Then edit `.env` and add your key (never commit `.env` to Git):
+
+```env
+GEMINI_API_KEY=your_api_key_here
+# Optional: override the default model (gemini-3.5-flash-lite)
+# GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+**How to get a Gemini API key:**
+1. Go to [Google AI Studio](https://aistudio.google.com/app/apikey) and sign in with your Google account.
+2. Click **Create API key** (choose a new or existing Google Cloud project if prompted).
+3. Copy the generated key and paste it into your `.env` file as `GEMINI_API_KEY=...`.
+
+> **Note:** Without `GEMINI_API_KEY`, the app still runs normally (attendance, photo headcount, Q&A, polls, exports), and AI endpoints intentionally return an error rather than fake/mock output: `"GEMINI_API_KEY is not configured; synthetic AI fallback is disabled."`
+> If you add or change `.env` while the containers are already running, apply it with `docker compose up -d web`.
+
+### 2. Start the Web Application (Docker Compose)
 > **Prerequisite:** Make sure **Docker** (Docker Desktop on Windows, or the Docker daemon on Linux) is running first.
 
 ```bash
@@ -92,7 +119,7 @@ The server will be available at `http://127.0.0.1:8000` (lecturer dashboard at `
 - **Password:** `smartclass2026`
 - **Demo Session Code:** `DEMO26`
 
-### 2. Launch the Lecturer HUD
+### 3. Launch the Lecturer HUD
 > **One-Time Setup (Windows & Linux):** Install PySide6 and register the `smartclass-hud://` desktop protocol so the browser button launches the native always-on-top overlay directly:
 > ```bash
 > pip install -r hud/requirements-hud.txt
@@ -109,7 +136,7 @@ The server will be available at `http://127.0.0.1:8000` (lecturer dashboard at `
   - **Click `SC`** to open QR Code, Q&A (Resolve / Pin as Example / Clickable Comments), and Polls (Active, Prepared Polls folder, and Quick Presets).
   - **Click `?`** whenever a new student question arrives to open and handle it in 1 click.
 
-### 3. Shut Down & Clean Up Docker Memory
+### 4. Shut Down & Clean Up Docker Memory
 1. **Close the Lecturer HUD:** Click the `×` button in the top-right corner of the expanded HUD panel.
 2. **Stop the Smart-Class Containers:**
    ```bash

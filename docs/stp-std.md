@@ -86,6 +86,14 @@ All tests execute strictly inside the **Docker Compose (`python:3.12-slim` + `po
 - **Steps:** Upload valid classroom JPEG containing visible people; record detected integer headcount; apply manual adjustment (`photo_headcount_adjusted`); upload corrupt non-image bytes; inspect container filesystem/DB fields.
 - **Expected Result:** Returns integer count (`> 0`), computes `qr_vs_photo_gap`, preserves zero image files or image blobs in PostgreSQL/disk, updates manual adjustment, and returns `422 Unprocessable Entity` on invalid image bytes.
 
+#### `TC-ATT-06`: Labeled Photo Headcount Accuracy Suite (`tests/picture_count/`)
+- **Target Classes & Methods:** `PhotoHeadcountService.count_persons_in_memory()`
+- **Verifies:** `REQ-ATT-05`
+- **Dataset Convention:** Place classroom photos in `tests/picture_count/` named `<number>_students.<ext>` (supported: `.jpg`, `.jpeg`, `.png`, `.webp`). The test runner (`tests/picture_count/test_picture_count.py`) automatically discovers every matching image and asserts the detected count is within `±1` of `<number>`.
+- **Baseline Images:** `5_students.jpg`, `8_students.png`, `9_students.webp`, `11_students.jpg`, `13_students.webp`, `15_students.jpg` (default `conf_threshold = 0.20`, `nms_threshold = 0.40`).
+- **How to Run:** `docker exec smart-class-web-1 pytest tests/picture_count/ -v`
+- **Expected Result:** Every labeled image in `tests/picture_count/` returns a headcount within `±1` of the `<number>` prefix in its filename.
+
 ---
 
 ### 2.3 Online & Exportable Spreadsheet Classes (`SpreadsheetExportService`)

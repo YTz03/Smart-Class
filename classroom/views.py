@@ -1979,16 +1979,19 @@ def api_generate_summary_draft(request, code: str):
         _require_course_lecturer(request, session.course)
         if request.FILES.get("file"):
             transcript_text = request.POST.get("transcript", "")
+            language = request.POST.get("language", "en")
             uploaded_file = request.FILES["file"]
         else:
             data = _json_body(request)
             transcript_text = data.get("transcript", "")
+            language = data.get("language", "en")
             uploaded_file = None
 
         draft = GeminiAIService.generate_session_summary_draft(
             session=session,
             transcript_text=transcript_text,
             uploaded_file=uploaded_file,
+            language=language,
         )
         return JsonResponse(
             {
@@ -2128,7 +2131,16 @@ def api_analyze_homework(request, hw_id: int):
         if assignment is None:
             raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
         _require_course_lecturer(request, assignment.course)
-        updated = GeminiAIService.run_batch_homework_review(assignment)
+        data = {}
+        if request.body:
+            try:
+                data = _json_body(request)
+            except Exception:
+                data = {}
+        language = data.get("language", "en")
+        updated = GeminiAIService.run_batch_homework_review(
+            assignment, language=language
+        )
         submissions = [
             {
                 "id": s.id,
@@ -2149,6 +2161,283 @@ def api_analyze_homework(request, hw_id: int):
                 "cohort_summary": updated.cohort_summary,
                 "submissions": submissions,
             },
+            status=200,
+        )
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+def _extract_student_identity_from_submission(
+    filename: str, content: str, roster_map: dict[str, str]
+) -> tuple[str, str, str]:
+    """Extract (student_id, student_name, warning) from filename/content or roster.
+
+    Handles ID-only, name-only, and neither-found cases without dismissing the file.
+    """
+    import pathlib
+    import re as _re
+
+    combined = f"{filename}\n{content[:2000]}"
+    id_match = _re.search(
+        r"(?:student[_\s-]*id|id|ת\.?ז\.?)[\s:#-]*([0-9]{5,12})",
+        combined,
+        flags=_re.IGNORECASE,
+    )
+    if not id_match:
+        id_match = _re.search(r"\b([0-9]{7,10})\b", combined)
+    student_id = id_match.group(1) if id_match else ""
+
+    name_match = _re.search(
+        r"(?im)^[ \t]*(?:#|//)?[ \t]*(?:student[_\s-]*name|full[_\s-]*name|name|שם)[ \t]*[:=-][ \t]*([^\r\n|,;]{2,80})",
+        content[:2000],
+    )
+    student_name = name_match.group(1).strip() if name_match else ""
+
+    matched_roster = False
+    if student_id and student_id in roster_map:
+        student_name = student_name or roster_map[student_id]
+        matched_roster = True
+    if not student_id and student_name:
+        for rid, rname in roster_map.items():
+            if rname.lower() == student_name.lower():
+                student_id = rid
+                matched_roster = True
+                break
+    if not student_id:
+        for rid, rname in roster_map.items():
+            if rname and rname.lower() in combined.lower():
+                student_id = rid
+                student_name = student_name or rname
+                matched_roster = True
+                break
+
+    warning = ""
+    stem = pathlib.Path(filename).stem
+    safe = _re.sub(r"[^A-Za-z0-9_-]", "", stem)[:24] or "unknown"
+    if not student_id and student_name:
+        name_slug = _re.sub(r"[^A-Za-z0-9_-]", "", student_name.replace(" ", "_"))[:24] or safe
+        student_id = f"NAME_{name_slug}"
+        warning = "UNMATCHED: Only name found; no matching student in app roster."
+    elif student_id and not matched_roster and roster_map:
+        if not student_name:
+            student_name = stem.replace("_", " ").strip()[:80]
+        warning = "UNMATCHED: No matching student found in app roster."
+    elif not student_id and not student_name:
+        student_id = f"UNMATCHED_{safe}"
+        student_name = stem.replace("_", " ").strip()[:80]
+        warning = "UNMATCHED: No student ID or name found; no matching student in app roster."
+    elif not student_name:
+        student_name = stem.replace("_", " ").strip()[:80]
+    return student_id, student_name, warning
+
+
+@csrf_exempt
+@require_POST
+def api_bulk_import_homework(request, hw_id: int):
+    """Bulk-import student homework submissions from a CSV or folder upload.
+
+    Keeps identical/copied submissions without dismissing them so group work
+    can be noted during grading.
+    """
+    import csv as _csv
+    import io as _io
+
+    try:
+        assignment = HomeworkAssignment.objects.select_related("course").filter(
+            pk=hw_id
+        ).first()
+        if assignment is None:
+            raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
+        _require_course_lecturer(request, assignment.course)
+
+        roster_map = {
+            e.student_id: e.full_name
+            for e in assignment.course.roster_entries.all()
+        }
+        imported = []
+        skipped = []
+
+        csv_file = request.FILES.get("csv_file")
+        if csv_file is not None:
+            raw = csv_file.read().decode("utf-8-sig", errors="replace")
+            reader = _csv.DictReader(_io.StringIO(raw))
+            for idx, row in enumerate(reader, start=1):
+                norm = {
+                    str(k or "").strip().lower().replace(" ", "_"): str(v or "").strip()
+                    for k, v in row.items()
+                }
+                sid = (
+                    norm.get("student_id")
+                    or norm.get("id")
+                    or norm.get("תז")
+                    or ""
+                )
+                sname = (
+                    norm.get("full_name")
+                    or norm.get("student_name")
+                    or norm.get("name")
+                    or roster_map.get(sid, "")
+                )
+                link = (
+                    norm.get("github_url")
+                    or norm.get("link")
+                    or norm.get("url")
+                    or norm.get("submission_url")
+                    or ""
+                )
+                if not sid or not link:
+                    skipped.append(f"Row {idx}: missing student_id or link")
+                    continue
+                sub, _ = HomeworkSubmission.objects.update_or_create(
+                    assignment=assignment,
+                    student_id=sid,
+                    defaults={
+                        "student_name": sname or sid,
+                        "submission_type": HomeworkSubmission.SubmissionType.GITHUB_URL,
+                        "github_url": link,
+                        "code_content": "",
+                        "fetch_error": "",
+                    },
+                )
+                imported.append({"student_id": sub.student_id, "student_name": sub.student_name})
+
+        import base64 as _b64
+        import pathlib
+        BINARY_MIME = {
+            ".pdf": "application/pdf",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
+            ".webp": "image/webp",
+        }
+        uploaded_files = request.FILES.getlist("files")
+        for f in uploaded_files:
+            raw_bytes = f.read()
+            if not raw_bytes:
+                skipped.append(f"{f.name}: empty file")
+                continue
+            ext = pathlib.Path(f.name).suffix.lower()
+            if ext in BINARY_MIME:
+                mime = BINARY_MIME[ext]
+                sid, sname, warning = _extract_student_identity_from_submission(
+                    f.name, "", roster_map
+                )
+                code_content = f"[[SC_BINARY:{mime}:{f.name}]]" + _b64.b64encode(raw_bytes).decode("ascii")
+            else:
+                text = raw_bytes.decode("utf-8-sig", errors="replace")
+                sid, sname, warning = _extract_student_identity_from_submission(
+                    f.name, text, roster_map
+                )
+                code_content = text
+            sub, _ = HomeworkSubmission.objects.update_or_create(
+                assignment=assignment,
+                student_id=sid,
+                defaults={
+                    "student_name": sname,
+                    "submission_type": HomeworkSubmission.SubmissionType.FILE_OR_TEXT,
+                    "github_url": "",
+                    "code_content": code_content,
+                    "fetch_error": warning,
+                },
+            )
+            imported.append({"student_id": sub.student_id, "student_name": sub.student_name, "warning": warning})
+
+        if csv_file is None and not uploaded_files:
+            raise ValidationProblemError(
+                "Upload a CSV file ('csv_file') or one or more submission files ('files')."
+            )
+
+        return JsonResponse(
+            {
+                "imported_count": len(imported),
+                "imported": imported,
+                "skipped": skipped,
+            },
+            status=200,
+        )
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+@csrf_exempt
+@require_POST
+def api_update_homework_submission(request, hw_id: int, sub_id: int):
+    """Allow lecturer to edit a student's score and feedback and recalculate class average."""
+    try:
+        assignment = HomeworkAssignment.objects.select_related("course").filter(
+            pk=hw_id
+        ).first()
+        if assignment is None:
+            raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
+        _require_course_lecturer(request, assignment.course)
+        sub = assignment.submissions.filter(pk=sub_id).first()
+        if sub is None:
+            raise NotFoundProblemError(f"HomeworkSubmission {sub_id} not found.")
+
+        data = _json_body(request)
+        if "student_id" in data and str(data["student_id"]).strip():
+            sub.student_id = str(data["student_id"]).strip()
+        if "student_name" in data and str(data["student_name"]).strip():
+            sub.student_name = str(data["student_name"]).strip()
+        if "clear_warning" in data and data["clear_warning"]:
+            sub.fetch_error = ""
+        if "score" in data and data["score"] not in (None, ""):
+            try:
+                score_val = int(data["score"])
+            except (TypeError, ValueError) as exc:
+                raise ValidationProblemError("Score must be an integer between 0 and 100.") from exc
+            if score_val < 0 or score_val > 100:
+                raise ValidationProblemError("Score must be between 0 and 100.")
+            sub.score = score_val
+        if "qualitative_feedback" in data:
+            sub.qualitative_feedback = str(data["qualitative_feedback"])
+        if "anonymized_peer_insight" in data:
+            sub.anonymized_peer_insight = str(data["anonymized_peer_insight"])
+        sub.save(update_fields=["student_id", "student_name", "fetch_error", "score", "qualitative_feedback", "anonymized_peer_insight"])
+
+        scored_values = [
+            s.score for s in assignment.submissions.exclude(score__isnull=True)
+        ]
+        avg_score = (
+            round(sum(scored_values) / len(scored_values), 1)
+            if scored_values
+            else 0.0
+        )
+        cohort = dict(assignment.cohort_summary or {})
+        cohort["average_score"] = avg_score
+        cohort["evaluated_count"] = len(scored_values)
+        assignment.cohort_summary = cohort
+        assignment.save(update_fields=["cohort_summary"])
+
+        return JsonResponse(
+            {
+                "id": sub.id,
+                "score": sub.score,
+                "qualitative_feedback": sub.qualitative_feedback,
+                "anonymized_peer_insight": sub.anonymized_peer_insight,
+                "cohort_summary": assignment.cohort_summary,
+            },
+            status=200,
+        )
+    except SmartClassError as exc:
+        return _handle_api_error(exc, request)
+
+
+@csrf_exempt
+@require_POST
+def api_publish_homework(request, hw_id: int):
+    """Publish graded homework scores and feedback to students."""
+    try:
+        assignment = HomeworkAssignment.objects.select_related("course").filter(
+            pk=hw_id
+        ).first()
+        if assignment is None:
+            raise NotFoundProblemError(f"HomeworkAssignment {hw_id} not found.")
+        _require_course_lecturer(request, assignment.course)
+        assignment.results_published = True
+        assignment.save(update_fields=["results_published"])
+        return JsonResponse(
+            {"results_published": True, "homework_id": assignment.id},
             status=200,
         )
     except SmartClassError as exc:

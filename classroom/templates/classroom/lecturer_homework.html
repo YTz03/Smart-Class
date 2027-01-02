@@ -144,6 +144,32 @@
 </div>
 
 <div class="card p-4 mb-4">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-2">
+    <div>
+      <div class="d-flex align-items-center gap-2 mb-1">
+        <span class="sc-pill sc-pill-neutral"><i class="bi bi-cloud-upload me-1"></i>Bulk Import</span>
+      </div>
+      <h2 class="h5 fw-bold mb-1">Mass Import Student Submissions</h2>
+      <p class="small text-muted mb-0">Upload a <strong>CSV</strong> (<code>student_id, full_name, link</code>) or select a <strong>folder of files</strong> (code, text, <strong>PDF</strong>, or <strong>pictures</strong> — student name or ID can appear inside the PDF/image too). Missing/unmatched students are still graded and flagged so you can match them later. Identical submissions are kept and flagged as potential group work.</p>
+    </div>
+  </div>
+  <form id="bulk-import-form" class="row g-3 align-items-end">
+    <div class="col-md-5">
+      <label class="form-label small fw-semibold mb-1">CSV File (Name, ID, Link)</label>
+      <input type="file" id="bulk-csv" accept=".csv" class="form-control form-control-sm">
+    </div>
+    <div class="col-md-5">
+      <label class="form-label small fw-semibold mb-1">Submission Folder / Multiple Files</label>
+      <input type="file" id="bulk-files" multiple webkitdirectory class="form-control form-control-sm">
+    </div>
+    <div class="col-md-2 d-grid">
+      <button type="submit" id="bulk-import-btn" class="btn btn-sm btn-primary"><i class="bi bi-upload me-1"></i>Import</button>
+    </div>
+  </form>
+  <div id="bulk-import-msg" class="mt-2 small"></div>
+</div>
+
+<div class="card p-4 mb-4">
   <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
     <div>
       <div class="d-flex align-items-center gap-2 mb-1">
@@ -153,9 +179,24 @@
       <h2 class="h5 fw-bold mb-1">AI Homework Grading (0–100)</h2>
       <p class="small text-muted mb-0">Once students submit their work, generate scores and personalized feedback for the class.</p>
     </div>
-    <button id="run-batch-btn" class="btn btn-success btn-lg px-4">
-      <i class="bi bi-play-circle me-2"></i>Grade All Submissions
-    </button>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <select id="hw-lang" class="form-select" style="width: auto;" title="Grading feedback language">
+        <option value="en">English</option>
+        <option value="he">עברית (Hebrew)</option>
+      </select>
+      <button id="run-batch-btn" class="btn btn-success btn-lg px-4">
+        <i class="bi bi-play-circle me-2"></i>Grade All Submissions
+      </button>
+      {% if assignment.cohort_summary %}
+        {% if assignment.results_published %}
+          <span class="sc-pill sc-pill-success py-2 px-3"><i class="bi bi-check2-circle me-1"></i>Sent to Students</span>
+        {% else %}
+          <button id="publish-hw-btn" class="btn btn-primary btn-lg px-4">
+            <i class="bi bi-send me-2"></i>Send to Students
+          </button>
+        {% endif %}
+      {% endif %}
+    </div>
   </div>
 
   <div id="batch-msg" class="mt-3"></div>
@@ -190,6 +231,7 @@
           <th>Feedback</th>
           <th>Class Comparison Note</th>
           <th>Warnings</th>
+          <th class="text-end">Edit</th>
         </tr>
       </thead>
       <tbody>
@@ -217,12 +259,71 @@
           <td dir="auto" class="small" style="min-width: 220px;">{{ s.qualitative_feedback }}</td>
           <td dir="auto" class="small text-muted" style="min-width: 180px;">{{ s.anonymized_peer_insight }}</td>
           <td class="small text-danger">{{ s.fetch_error }}</td>
+          <td class="text-end">
+            <button type="button" class="btn btn-sm btn-outline-primary js-edit-sub-btn"
+              data-sub-id="{{ s.id }}"
+              data-student-id="{{ s.student_id }}"
+              data-student-name="{{ s.student_name }}"
+              data-score="{{ s.score|default_if_none:'' }}"
+              data-feedback="{{ s.qualitative_feedback|escape }}"
+              data-insight="{{ s.anonymized_peer_insight|escape }}"
+              data-code="{{ s.code_content|escape }}">
+              <i class="bi bi-pencil-square me-1"></i>Review / Edit
+            </button>
+          </td>
         </tr>
         {% empty %}
-        <tr><td colspan="7" class="text-muted text-center py-4">No student submissions yet.</td></tr>
+        <tr><td colspan="8" class="text-muted text-center py-4">No student submissions yet.</td></tr>
         {% endfor %}
       </tbody>
     </table>
+  </div>
+</div>
+
+<div class="modal fade" id="editSubmissionModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <form id="edit-sub-form">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold">Review &amp; Edit: <span id="edit-sub-title"></span></h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="edit-sub-id">
+          <div class="row g-2 mb-3">
+            <div class="col-md-5">
+              <label for="edit-sub-student-id" class="form-label small fw-semibold">Student ID</label>
+              <input type="text" id="edit-sub-student-id" class="form-control form-control-sm font-mono">
+            </div>
+            <div class="col-md-7">
+              <label for="edit-sub-student-name" class="form-label small fw-semibold">Student Name</label>
+              <input type="text" id="edit-sub-student-name" class="form-control form-control-sm" dir="auto">
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Submitted Work</label>
+            <pre id="edit-sub-code" class="p-3 rounded bg-light border small mb-0" dir="auto" style="max-height: 220px; overflow-y: auto; white-space: pre-wrap;"></pre>
+          </div>
+          <div class="mb-3" style="max-width: 180px;">
+            <label for="edit-sub-score" class="form-label small fw-semibold">Score (0–100)</label>
+            <input type="number" id="edit-sub-score" min="0" max="100" class="form-control" required>
+          </div>
+          <div class="mb-3">
+            <label for="edit-sub-feedback" class="form-label small fw-semibold">Qualitative Feedback</label>
+            <textarea id="edit-sub-feedback" rows="4" class="form-control" dir="auto"></textarea>
+          </div>
+          <div class="mb-2">
+            <label for="edit-sub-insight" class="form-label small fw-semibold">Class Comparison Note (Anonymized)</label>
+            <textarea id="edit-sub-insight" rows="3" class="form-control" dir="auto"></textarea>
+          </div>
+          <div id="edit-sub-msg" class="small mt-2"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" id="edit-sub-save-btn" class="btn btn-primary">Save &amp; Update Average</button>
+        </div>
+      </form>
+    </div>
   </div>
 </div>
 {% endblock %}
@@ -238,7 +339,12 @@ document.getElementById("run-batch-btn").addEventListener("click", async () => {
   msg.className = "mt-3 alert alert-secondary";
   msg.textContent = "Reviewing student submissions and generating feedback...";
   try {
-    const res = await fetch("/api/v1/homework/{{ assignment.id }}/analyze/", { method: "POST" });
+    const langVal = document.getElementById("hw-lang")?.value || "en";
+    const res = await fetch("/api/v1/homework/{{ assignment.id }}/analyze/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language: langVal }),
+    });
     const data = await res.json();
     if (res.ok) {
       msg.className = "mt-3 alert alert-success";
@@ -254,6 +360,123 @@ document.getElementById("run-batch-btn").addEventListener("click", async () => {
   } finally {
     btn.disabled = false;
     btn.innerHTML = origHtml;
+  }
+});
+
+const bulkForm = document.getElementById("bulk-import-form");
+if (bulkForm) {
+  bulkForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById("bulk-import-msg");
+    const btn = document.getElementById("bulk-import-btn");
+    const csvEl = document.getElementById("bulk-csv");
+    const filesEl = document.getElementById("bulk-files");
+    const fd = new FormData();
+    if (csvEl.files.length > 0) fd.append("csv_file", csvEl.files[0]);
+    for (const f of filesEl.files) fd.append("files", f);
+    if (csvEl.files.length === 0 && filesEl.files.length === 0) {
+      msg.className = "mt-2 small text-danger";
+      msg.textContent = "Please choose a CSV file or a folder of submissions.";
+      return;
+    }
+    btn.disabled = true;
+    msg.className = "mt-2 small text-secondary";
+    msg.textContent = "Importing submissions...";
+    try {
+      const res = await fetch("/api/v1/homework/{{ assignment.id }}/bulk-import/", { method: "POST", body: fd });
+      const data = await res.json();
+      if (res.ok) {
+        msg.className = "mt-2 small text-success fw-bold";
+        msg.textContent = `Imported ${data.imported_count} submission(s)` + (data.skipped?.length ? ` (${data.skipped.length} skipped)` : "") + ".";
+        setTimeout(() => location.reload(), 800);
+      } else {
+        msg.className = "mt-2 small text-danger";
+        msg.textContent = data.detail || "Import failed.";
+      }
+    } catch (err) {
+      msg.className = "mt-2 small text-danger";
+      msg.textContent = "Could not import submissions right now.";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+document.getElementById("publish-hw-btn")?.addEventListener("click", async () => {
+  const btn = document.getElementById("publish-hw-btn");
+  const msg = document.getElementById("batch-msg");
+  btn.disabled = true;
+  msg.className = "mt-3 alert alert-secondary";
+  msg.textContent = "Sending grades and feedback to students...";
+  try {
+    const res = await fetch("/api/v1/homework/{{ assignment.id }}/publish/", { method: "POST" });
+    if (res.ok) {
+      msg.className = "mt-3 alert alert-success";
+      msg.textContent = "Grades and feedback sent to students!";
+      setTimeout(() => location.reload(), 600);
+    } else {
+      msg.className = "mt-3 alert alert-danger";
+      msg.textContent = "Could not publish grades right now.";
+      btn.disabled = false;
+    }
+  } catch (err) {
+    msg.className = "mt-3 alert alert-danger";
+    msg.textContent = "Could not publish grades right now.";
+    btn.disabled = false;
+  }
+});
+
+const editModalEl = document.getElementById("editSubmissionModal");
+document.querySelectorAll(".js-edit-sub-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.getElementById("edit-sub-id").value = btn.dataset.subId;
+    document.getElementById("edit-sub-student-id").value = btn.dataset.studentId || "";
+    document.getElementById("edit-sub-student-name").value = btn.dataset.studentName || "";
+    document.getElementById("edit-sub-title").textContent = `${btn.dataset.studentName} (${btn.dataset.studentId})`;
+    document.getElementById("edit-sub-score").value = btn.dataset.score;
+    document.getElementById("edit-sub-feedback").value = btn.dataset.feedback || "";
+    document.getElementById("edit-sub-insight").value = btn.dataset.insight || "";
+    document.getElementById("edit-sub-code").textContent = btn.dataset.code || "(No inline text — check GitHub link)";
+    document.getElementById("edit-sub-msg").textContent = "";
+    new bootstrap.Modal(editModalEl).show();
+  });
+});
+
+document.getElementById("edit-sub-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const subId = document.getElementById("edit-sub-id").value;
+  const msg = document.getElementById("edit-sub-msg");
+  const saveBtn = document.getElementById("edit-sub-save-btn");
+  saveBtn.disabled = true;
+  msg.className = "small mt-2 text-secondary";
+  msg.textContent = "Saving changes...";
+  try {
+    const res = await fetch(`/api/v1/homework/{{ assignment.id }}/submissions/${subId}/update/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        student_id: document.getElementById("edit-sub-student-id").value,
+        student_name: document.getElementById("edit-sub-student-name").value,
+        clear_warning: true,
+        score: document.getElementById("edit-sub-score").value,
+        qualitative_feedback: document.getElementById("edit-sub-feedback").value,
+        anonymized_peer_insight: document.getElementById("edit-sub-insight").value,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      msg.className = "small mt-2 text-success fw-bold";
+      msg.textContent = `Saved! New class average: ${data.cohort_summary.average_score}/100`;
+      setTimeout(() => location.reload(), 600);
+    } else {
+      msg.className = "small mt-2 text-danger";
+      msg.textContent = data.detail || "Could not save changes.";
+    }
+  } catch (err) {
+    msg.className = "small mt-2 text-danger";
+    msg.textContent = "Could not save changes right now.";
+  } finally {
+    saveBtn.disabled = false;
   }
 });
 

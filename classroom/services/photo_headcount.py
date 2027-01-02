@@ -40,8 +40,8 @@ class PhotoHeadcountService:
     def count_persons_in_memory(
         cls,
         image_bytes: bytes,
-        conf_threshold: float = 0.15,
-        nms_threshold: float = 0.45,
+        conf_threshold: float = 0.20,
+        nms_threshold: float = 0.40,
     ) -> int:
         if not image_bytes:
             raise UnreadablePhotoError("Uploaded photo is empty.")
@@ -103,8 +103,8 @@ class PhotoHeadcountService:
         cls,
         session: LectureSession,
         image_bytes: bytes,
-        conf_threshold: float = 0.15,
-        nms_threshold: float = 0.45,
+        conf_threshold: float = 0.20,
+        nms_threshold: float = 0.40,
     ) -> dict:
         detected = cls.count_persons_in_memory(
             image_bytes,
